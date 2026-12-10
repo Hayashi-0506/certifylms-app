@@ -15,6 +15,7 @@ use App\Models\QaThread;
 use App\Models\User;
 use App\Services\ChatUnreadCountService;
 use App\UseCases\Dashboard\ViewModels\CoachDashboardViewModel;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Route;
 
@@ -100,6 +101,8 @@ final class FetchCoachDashboardAction
 
         return QaThread::query()
             ->whereIn('certification_id', $certificationIds)
+            // 公開停止中の資格のスレッドはコーチに見せない(QaThreadPolicy::view と同じ閲覧範囲に揃える)
+            ->whereHas('certification', fn (Builder $q) => $q->published())
             ->where('status', QaThreadStatus::Open)
             ->whereDoesntHave('replies')
             ->count();
@@ -121,6 +124,8 @@ final class FetchCoachDashboardAction
 
         return QaThread::query()
             ->whereIn('certification_id', $certificationIds)
+            // 公開停止中の資格のスレッドはコーチに見せない(QaThreadPolicy::view と同じ閲覧範囲に揃える)
+            ->whereHas('certification', fn (Builder $q) => $q->published())
             ->where('status', QaThreadStatus::Open)
             ->whereDoesntHave('replies')
             ->with(['user', 'certification'])
