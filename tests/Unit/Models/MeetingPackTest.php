@@ -87,4 +87,16 @@ class MeetingPackTest extends TestCase
         $this->assertIsInt($fresh->price);
         $this->assertSame(15000, $fresh->price);
     }
+
+    public function test_scope_keyword_matches_name_partially_and_treats_wildcards_literally(): void
+    {
+        MeetingPack::factory()->create(['name' => '5 回パック']);
+        MeetingPack::factory()->create(['name' => '10 回パック 20% OFF']);
+        MeetingPack::factory()->create(['name' => 'お試しプラン']);
+
+        $this->assertSame(2, MeetingPack::query()->keyword('パック')->count());
+        $this->assertSame(['10 回パック 20% OFF'], MeetingPack::query()->keyword('%')->pluck('name')->all());
+        $this->assertSame(3, MeetingPack::query()->keyword('  ')->count());
+        $this->assertSame(3, MeetingPack::query()->keyword(null)->count());
+    }
 }
