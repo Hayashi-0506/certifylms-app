@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Enums\PlanStatus;
+use App\Enums\UserStatus;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -91,5 +92,45 @@ class Plan extends Model
     public function scopeOrdered(Builder $query): Builder
     {
         return $query->orderBy('sort_order')->orderByDesc('created_at');
+    }
+
+    /**
+     * プラン名の部分一致検索。LIKE のワイルドカード(% _)は利用者入力として文字どおりに扱う。
+     *
+     * @param Builder<Plan> $query
+     *
+     * @return Builder<Plan>
+     */
+    public function scopeKeyword(Builder $query, ?string $keyword): Builder
+    {
+        $keyword = $keyword === null ? '' : trim($keyword);
+
+        if ($keyword === '') {
+            return $query;
+        }
+
+        $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $keyword).'%';
+
+        return $query->whereRaw("plans.name LIKE ? ESCAPE '!'", [$pattern]);
+    }
+
+    /**
+     * 「契約中」とみなすユーザー状態(招待中 / 受講中)。卒業・退会済のユーザーは含めない。
+     *
+     * @return list<string>
+     */
+    public static function contractedUserStatuses(): array
+    {
+        return [UserStatus::Invited->value, UserStatus::InProgress->value];
+    }
+
+    /**
+     * 受講者(users.plan_id)・プラン履歴(user_plan_logs.plan_id)のいずれかから参照されているか。
+     * 退会(SoftDelete)済ユーザーや卒業済ユーザーの参照も含める(両テーブルとも FK が restrictOnDelete のため)。
+     */
+    public function isReferenced(): bool
+    {
+        return $this->users()->withTrashed()->exists()
+            || $this->userPlanLogs()->exists();
     }
 }

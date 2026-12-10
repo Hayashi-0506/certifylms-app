@@ -155,4 +155,29 @@ class PlanTest extends TestCase
         $this->assertSame(6, $fresh->default_meeting_quota);
         $this->assertSame(10, $fresh->sort_order);
     }
+
+    public function test_scope_keyword_matches_name_partially_and_treats_wildcards_literally(): void
+    {
+        Plan::factory()->create(['name' => '1 ヶ月プラン']);
+        Plan::factory()->create(['name' => '3 ヶ月プラン 20% OFF']);
+        Plan::factory()->create(['name' => '旧コース']);
+
+        $this->assertSame(2, Plan::query()->keyword('プラン')->count());
+        $this->assertSame(['3 ヶ月プラン 20% OFF'], Plan::query()->keyword('%')->pluck('name')->all());
+        $this->assertSame(3, Plan::query()->keyword(' ')->count());
+        $this->assertSame(3, Plan::query()->keyword(null)->count());
+    }
+
+    public function test_is_referenced_detects_users_including_trashed_and_plan_logs(): void
+    {
+        $free = Plan::factory()->draft()->create();
+        $byTrashedUser = Plan::factory()->draft()->create();
+        User::factory()->student()->withdrawn()->withPlan($byTrashedUser)->create()->delete();
+        $byLog = Plan::factory()->draft()->create();
+        UserPlanLog::factory()->create(['plan_id' => $byLog->id]);
+
+        $this->assertFalse($free->isReferenced());
+        $this->assertTrue($byTrashedUser->isReferenced());
+        $this->assertTrue($byLog->isReferenced());
+    }
 }
