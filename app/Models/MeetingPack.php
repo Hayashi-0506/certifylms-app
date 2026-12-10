@@ -78,4 +78,24 @@ class MeetingPack extends Model
     {
         return $query->orderBy('sort_order')->orderByDesc('created_at');
     }
+
+    /**
+     * パック名の部分一致検索。LIKE のワイルドカード(% _)は利用者入力として文字どおりに扱う。
+     *
+     * @param Builder<MeetingPack> $query
+     *
+     * @return Builder<MeetingPack>
+     */
+    public function scopeKeyword(Builder $query, ?string $keyword): Builder
+    {
+        $keyword = $keyword === null ? '' : trim($keyword);
+
+        if ($keyword === '') {
+            return $query;
+        }
+
+        $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $keyword).'%';
+
+        return $query->whereRaw("meeting_packs.name LIKE ? ESCAPE '!'", [$pattern]);
+    }
 }

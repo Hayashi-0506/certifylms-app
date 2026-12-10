@@ -17,6 +17,7 @@ use App\Http\Controllers\EnrollmentManagementController;
 use App\Http\Controllers\InvitationController;
 use App\Http\Controllers\LearningHourTargetController;
 use App\Http\Controllers\MeetingController;
+use App\Http\Controllers\MeetingPackController;
 use App\Http\Controllers\MeetingQuotaHistoryController;
 use App\Http\Controllers\MockExamAnswerController;
 use App\Http\Controllers\MockExamCatalogController;
@@ -25,8 +26,6 @@ use App\Http\Controllers\MockExamQuestionController;
 use App\Http\Controllers\MockExamSessionController;
 use App\Http\Controllers\MockExamSessionMonitorController;
 use App\Http\Controllers\PartController;
-use App\Http\Controllers\QaReplyController;
-use App\Http\Controllers\QaThreadController;
 use App\Http\Controllers\QuestionCategoryController;
 use App\Http\Controllers\QuizHistoryController;
 use App\Http\Controllers\QuizStatsController;
@@ -182,6 +181,17 @@ Route::middleware(['auth', 'role:admin'])->prefix('admin')->group(function () {
         ->name('admin.certifications.coaches.attach');
     Route::delete('certifications/{certification}/coaches/{coach}', [CertificationCoachAssignmentController::class, 'detach'])
         ->name('admin.certifications.coaches.detach');
+
+    // 面談パック管理(追加面談購入用 SKU マスタの CRUD + 状態遷移、admin のみ)
+    Route::resource('meeting-packs', MeetingPackController::class)
+        ->parameters(['meeting-packs' => 'plan'])
+        ->names('admin.meeting-packs');
+    Route::post('meeting-packs/{plan}/publish', [MeetingPackController::class, 'publish'])
+        ->name('admin.meeting-packs.publish');
+    Route::post('meeting-packs/{plan}/archive', [MeetingPackController::class, 'archive'])
+        ->name('admin.meeting-packs.archive');
+    Route::post('meeting-packs/{plan}/unarchive', [MeetingPackController::class, 'unarchive'])
+        ->name('admin.meeting-packs.unarchive');
 
     // カテゴリ管理(資格分類マスタ)
     Route::resource('certification-categories', CertificationCategoryController::class)
@@ -435,46 +445,6 @@ Route::middleware(['auth', 'role:admin'])->prefix('admin')->group(function () {
     Route::get('chat-rooms/{room}', [ChatRoomController::class, 'show'])
         ->name('admin.chat-rooms.show');
 });
-
-// ============================================================
-// 受講生・コーチ共有 — 質問掲示板(公開 Q&A)
-// ============================================================
-// 閲覧範囲(受講生 = 公開中資格すべて / コーチ = 担当かつ公開中資格)と投稿者本人判定は QaThreadPolicy / QaReplyPolicy で行う。
-// `{reply}` は scopeBindings で `{thread}` 配下の回答に限定する。
-Route::middleware(['auth', 'role:student,coach', 'active-learning'])
-    ->prefix('qa-board')
-    ->name('qa-board.')
-    ->scopeBindings()
-    ->group(function () {
-        Route::get('/', [QaThreadController::class, 'index'])->name('index');
-        Route::get('create', [QaThreadController::class, 'create'])->name('create');
-        Route::post('/', [QaThreadController::class, 'store'])->name('store');
-        Route::get('{thread}', [QaThreadController::class, 'show'])->name('show');
-        Route::get('{thread}/edit', [QaThreadController::class, 'edit'])->name('edit');
-        Route::patch('{thread}', [QaThreadController::class, 'update'])->name('update');
-        Route::delete('{thread}', [QaThreadController::class, 'destroy'])->name('destroy');
-        Route::post('{thread}/resolve', [QaThreadController::class, 'resolve'])->name('resolve');
-        Route::post('{thread}/unresolve', [QaThreadController::class, 'unresolve'])->name('unresolve');
-
-        Route::post('{thread}/replies', [QaReplyController::class, 'store'])->name('replies.store');
-        Route::get('{thread}/replies/{reply}/edit', [QaReplyController::class, 'edit'])->name('replies.edit');
-        Route::patch('{thread}/replies/{reply}', [QaReplyController::class, 'update'])->name('replies.update');
-        Route::delete('{thread}/replies/{reply}', [QaReplyController::class, 'destroy'])->name('replies.destroy');
-    });
-
-// ============================================================
-// 管理者専用 — 質問掲示板モデレーション(全資格横断の閲覧 + 削除のみ)
-// ============================================================
-Route::middleware(['auth', 'role:admin'])
-    ->prefix('admin/qa-board')
-    ->name('admin.qa-board.')
-    ->scopeBindings()
-    ->group(function () {
-        Route::get('/', [QaThreadController::class, 'index'])->name('index');
-        Route::get('{thread}', [QaThreadController::class, 'show'])->name('show');
-        Route::delete('{thread}', [QaThreadController::class, 'destroy'])->name('destroy');
-        Route::delete('{thread}/replies/{reply}', [QaReplyController::class, 'destroy'])->name('replies.destroy');
-    });
 
 // ============================================================
 // コーチ専用ルート — 担当資格受講生管理 / 面談管理 / メモ記録

@@ -154,6 +154,7 @@ class IndexTest extends TestCase
      *
      * @param list<string> $a
      * @param list<string> $b
+     *
      * @return list<string>
      */
     private function diffQueries(array $a, array $b): array
