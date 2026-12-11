@@ -9,6 +9,8 @@ use App\Models\ChatMember;
 use App\Models\ChatMessage;
 use App\Models\ChatRoom;
 use App\Models\User;
+use App\Notifications\ChatMessageReceivedNotification;
+use App\Services\NotificationDispatcher;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -17,10 +19,15 @@ use Illuminate\Support\Facades\DB;
  * - INSERT 後、ChatMessage::booted() が `chat_rooms.last_message_at` を denormalize 更新する
  * - 送信者自身の `ChatMember.last_read_at = now()` を UPDATE(自分のメッセージは未読としてカウントしない)
  * - 通信失敗が DB 整合性に波及しないよう Pusher Broadcast は `DB::afterCommit()` で送る
+ * - 同じくコミット後、送信者以外のルームメンバーへアプリ内通知 + メールで新着を知らせる(NotificationDispatcher)
  * - 担当コーチ未割当の判定は Controller 側で実施済(`CertificationCoachNotAssignedForChatException` 振り分け)
  */
 final class StoreMessageAction
 {
+    public function __construct(
+        private readonly NotificationDispatcher $notifier,
+    ) {}
+
     /**
      * @param array{body: string} $validated
      */
@@ -38,8 +45,14 @@ final class StoreMessageAction
                 ->where('user_id', $sender->id)
                 ->update(['last_read_at' => now()]);
 
-            DB::afterCommit(function () use ($message): void {
+            DB::afterCommit(function () use ($message, $room, $sender): void {
                 broadcast(new ChatMessageSent($message->load('sender')))->toOthers();
+
+                $this->notifier->send(
+                    $room->members()->with('user')->get()->pluck('user'),
+                    new ChatMessageReceivedNotification($message),
+                    actor: $sender,
+                );
             });
 
             return $message;
