@@ -20,9 +20,12 @@ use App\Models\Enrollment;
 use App\Models\Meeting;
 use App\Models\MeetingMemo;
 use App\Models\User;
+use App\Notifications\MeetingCanceledNotification;
+use App\Notifications\MeetingReservedNotification;
 use App\Services\CoachMeetingLoadService;
 use App\Services\MeetingAvailabilityService;
 use App\Services\MeetingQuotaService;
+use App\Services\NotificationDispatcher;
 use App\UseCases\MeetingQuota\ConsumeQuotaAction;
 use App\UseCases\MeetingQuota\RefundQuotaAction;
 use Carbon\Carbon;
@@ -159,6 +162,7 @@ class MeetingController extends Controller
     /**
      * 受講生の予約申請。残面談回数を確認し、空き枠から過去実績最少のコーチを自動割当して reserved で確定する。
      * 同時刻 race condition は (coach_id, scheduled_at) UNIQUE 違反として検知し 409 へ変換する。
+     * 確定後、担当コーチへ予約をアプリ内通知 + メールで知らせる。
      */
     public function store(
         Enrollment $enrollment,
@@ -167,6 +171,7 @@ class MeetingController extends Controller
         CoachMeetingLoadService $coachLoadService,
         MeetingQuotaService $quotaService,
         ConsumeQuotaAction $consumeAction,
+        NotificationDispatcher $notifier,
     ): RedirectResponse {
         $scheduledAt = Carbon::parse($request->validated('scheduled_at'));
         $topic = $request->validated('topic');
@@ -216,6 +221,9 @@ class MeetingController extends Controller
             return $meeting->fresh();
         });
 
+        // コミット後: 自動割当された担当コーチへ予約を通知
+        $notifier->send($meeting->coach, new MeetingReservedNotification($meeting), actor: $student);
+
         return redirect()
             ->route('meetings.show', $meeting)
             ->with('success', '面談を予約しました。');
@@ -224,10 +232,12 @@ class MeetingController extends Controller
     /**
      * 当事者(受講生 or コーチ)による面談キャンセル。
      * reserved かつ開始前のみキャンセル可。消費済の面談回数 1 回分を返却する。
+     * キャンセル後、相手方(受講生 ⇄ コーチ)へアプリ内通知 + メールで知らせる。
      */
     public function cancel(
         Meeting $meeting,
         RefundQuotaAction $refundAction,
+        NotificationDispatcher $notifier,
     ): RedirectResponse {
         $this->authorize('cancel', $meeting);
 
@@ -249,6 +259,14 @@ class MeetingController extends Controller
                 'canceled_at' => now(),
             ]);
         });
+
+        // コミット後: キャンセルした当事者の相手方(受講生 ⇄ コーチ)へ通知
+        $meeting->refresh()->loadMissing(['student', 'coach']);
+        $notifier->send(
+            [$meeting->student, $meeting->coach],
+            new MeetingCanceledNotification($meeting, $actor),
+            actor: $actor,
+        );
 
         return redirect()
             ->route('meetings.show', $meeting)
