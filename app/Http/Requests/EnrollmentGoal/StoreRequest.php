@@ -13,7 +13,10 @@ use Illuminate\Foundation\Http\FormRequest;
  * 入力範囲は画面と DB 定義に合わせる:
  * - title: 必須・100 文字(enrollment_goals.title = varchar(100)、画面の maxlength)
  * - description: 任意・1000 文字(画面の maxlength)
- * - target_date: 任意・Y-m-d 形式の日付(過去日も許可: 期日を過ぎた目標を編集で残せるようにするため)
+ * - target_date: 任意・Y-m-d 形式の日付。今日以降のみ(期限切れの目標を新たに作らせない)
+ *
+ * 「今日」は `after_or_equal:today` ではなく日付文字列で渡す。`today` のままだとエラーメッセージに
+ * 「today 以降の日付」と英単語が表示されるため(lang/ja の :date にパラメータがそのまま入る)。
  */
 class StoreRequest extends FormRequest
 {
@@ -48,8 +51,16 @@ class StoreRequest extends FormRequest
         return [
             'title' => ['required', 'string', 'max:100'],
             'description' => ['nullable', 'string', 'max:1000'],
-            'target_date' => ['nullable', 'date_format:Y-m-d'],
+            'target_date' => ['nullable', 'date_format:Y-m-d', self::notPastRule()],
         ];
+    }
+
+    /**
+     * 目標期日に過去日を指定させないルール(今日は可)。
+     */
+    public static function notPastRule(): string
+    {
+        return 'after_or_equal:'.today()->toDateString();
     }
 
     /**

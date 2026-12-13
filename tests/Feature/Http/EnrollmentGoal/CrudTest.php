@@ -96,11 +96,63 @@ class CrudTest extends TestCase
             ->post(route('enrollments.goals.store', $enrollment), [
                 'title' => str_repeat('あ', 100),
                 'description' => str_repeat('あ', 1000),
-                'target_date' => now()->subDay()->toDateString(),
+                'target_date' => today()->toDateString(),
             ])
             ->assertSessionHasNoErrors();
 
         $this->assertDatabaseCount('enrollment_goals', 1);
+    }
+
+    public function test_rejects_past_target_date_on_store(): void
+    {
+        [$student, $enrollment] = $this->ownEnrollment();
+
+        $this->actingAs($student)
+            ->post(route('enrollments.goals.store', $enrollment), [
+                'title' => '期限切れの目標',
+                'target_date' => today()->subDay()->toDateString(),
+            ])
+            ->assertSessionHasErrors([
+                'target_date' => '目標期日 は '.today()->toDateString().' 以降の日付を指定してください。',
+            ]);
+
+        $this->assertDatabaseCount('enrollment_goals', 0);
+    }
+
+    public function test_update_rejects_changing_target_date_to_past(): void
+    {
+        [$student, $enrollment] = $this->ownEnrollment();
+        $goal = EnrollmentGoal::factory()->forEnrollment($enrollment)->create(['target_date' => today()->addDays(10)->toDateString()]);
+
+        $this->actingAs($student)
+            ->patch(route('enrollment-goals.update', $goal), [
+                'title' => $goal->title,
+                'target_date' => today()->subDay()->toDateString(),
+            ])
+            ->assertSessionHasErrors('target_date');
+
+        $this->assertSame(today()->addDays(10)->toDateString(), $goal->refresh()->target_date->toDateString());
+    }
+
+    public function test_update_keeps_existing_overdue_target_date(): void
+    {
+        [$student, $enrollment] = $this->ownEnrollment();
+        $overdue = today()->subDays(3)->toDateString();
+        $goal = EnrollmentGoal::factory()->forEnrollment($enrollment)->create(['title' => '元の目標', 'target_date' => $overdue]);
+
+        // 登録後に期日が過ぎた目標は、期日を変えずにタイトルだけ直せる
+        $this->actingAs($student)
+            ->patch(route('enrollment-goals.update', $goal), ['title' => '直した目標', 'target_date' => $overdue])
+            ->assertSessionHasNoErrors();
+
+        $goal->refresh();
+        $this->assertSame('直した目標', $goal->title);
+        $this->assertSame($overdue, $goal->target_date->toDateString());
+
+        // 別の過去日への変更はできない
+        $this->actingAs($student)
+            ->patch(route('enrollment-goals.update', $goal), ['title' => '直した目標', 'target_date' => today()->subDays(5)->toDateString()])
+            ->assertSessionHasErrors('target_date');
     }
 
     public function test_cannot_add_goal_to_others_enrollment(): void
