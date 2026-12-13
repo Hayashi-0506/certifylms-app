@@ -48,6 +48,15 @@ class Enrollment extends Model
         'passed_at' => 'datetime',
     ];
 
+    protected static function booted(): void
+    {
+        // 受講登録の削除(SoftDelete / forceDelete)に連動して、配下の個人目標を物理削除する。
+        // 物理削除時は FK(cascadeOnDelete)でも消えるが、受講解除は SoftDelete のためモデルイベントで担保する。
+        static::deleting(function (Enrollment $enrollment): void {
+            EnrollmentGoal::query()->where('enrollment_id', $enrollment->getKey())->delete();
+        });
+    }
+
     /**
      * @return BelongsTo<User, $this>
      */
@@ -133,6 +142,16 @@ class Enrollment extends Model
     public function learningSessions(): HasMany
     {
         return $this->hasMany(LearningSession::class);
+    }
+
+    /**
+     * 個人学習目標(表示順: 未達成 → 達成済、目標期日の近い順)。
+     *
+     * @return HasMany<EnrollmentGoal, $this>
+     */
+    public function goals(): HasMany
+    {
+        return $this->hasMany(EnrollmentGoal::class)->displayOrder();
     }
 
     /**
