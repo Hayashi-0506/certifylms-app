@@ -12,6 +12,7 @@ use App\Enums\UserStatus;
 use App\Models\Certificate;
 use App\Models\Certification;
 use App\Models\Enrollment;
+use App\Models\EnrollmentGoal;
 use App\Models\EnrollmentStatusLog;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
@@ -25,13 +26,15 @@ use Illuminate\Support\Carbon;
  *
  * 1. **固定アカウント**(deterministic): 動作確認・スクショ撮影で安定して参照できる「決まったユーザー」の受講登録を生成する。
  *    - `student@certify-lms.test` を CertificationSeeder 投入の published 資格 4 件に learning で登録(ダッシュボードの合格可能性バンド safe / warning / danger / データ不足 を 1 画面で網羅するため)
- *    - 1 件目に達成済 / 未達成の個人目標を 2 件追加(目標 CRUD・達成マーク UI の即時確認用)
+ *    - 1 件目に達成済 / 未達成の個人目標を混在させて 5 件、2 件目に未達成 1 件を追加
+ *      (達成 / 未達成の視覚区別・表示順・達成マーク / 解除・編集 / 削除の即時確認用)
  *    - coach@(`coach1`) / coach2@ / admin@ が固定 student の Enrollment にメモを残す(他コーチ越境拒否シナリオ用)
  *
  * 2. **状態網羅 demo データ**(Factory + state + count): 一覧 / フィルタ / 状態遷移ボタン / 認可境界が各 status で動くことを実機確認する。
  *    - learning(基礎ターム)/ learning(実践ターム)/ passed / failed / learning(試験日未設定) の 5 パターンを demo student に循環配分
  *    - passed Enrollment には Certificate(`certificates`)を INSERT し、PDF 実体も生成(修了済み → PDF DL の実機確認用)
  *    - 担当 coach が割り当てられている資格 Enrollment にはコーチメモを 1-2 件散らす(coach 動線の即時確認用)
+ *    - demo student の Enrollment に個人目標を 0〜3 件散らす(担当コーチ / 管理者の閲覧、他受講生の拒否の確認用)
  *
  * 依存順序: `UserSeeder` → `CertificationSeeder`(担当 coach 割当含む)→ 本 Seeder。
  */
@@ -152,6 +155,10 @@ final class EnrollmentSeeder extends Seeder
                     'changed_reason' => '新規登録',
                 ],
             );
+
+            if ($index <= 1) {
+                $this->seedFixedStudentGoals($enrollment, $index);
+            }
         }
     }
 
@@ -201,6 +208,7 @@ final class EnrollmentSeeder extends Seeder
             ]);
 
             $this->seedStatusLogs($enrollment, $pattern['state'], $student);
+            $this->seedDemoGoals($enrollment, $i);
 
             if ($pattern['state'] === 'passed') {
                 $this->issueCertificate($enrollment, $passedAt);
@@ -255,5 +263,50 @@ final class EnrollmentSeeder extends Seeder
             ->create([
                 'issued_at' => $passedAt ?? now(),
             ]);
+    }
+
+    /**
+     * 固定 student の個人目標。1 件目の受講登録に達成済 2 件 + 未達成 3 件(期日あり / 期限切れ / 期日なし)、
+     * 2 件目に未達成 1 件を投入する。タイトルで firstOrCreate し、再実行しても重複させない。
+     */
+    private function seedFixedStudentGoals(Enrollment $enrollment, int $index): void
+    {
+        $goals = $index === 0
+            ? [
+                ['title' => '過去問 5 年分を解き終える', 'description' => '午前・午後とも 1 年分ずつ時間を計って解く。', 'target_date' => now()->addDays(21), 'achieved_at' => null],
+                ['title' => '模試で合格点を超える', 'description' => null, 'target_date' => now()->addDays(45), 'achieved_at' => null],
+                ['title' => '苦手分野(ネットワーク)の Section を読み終える', 'description' => '期日を過ぎたので来週までに巻き返す。', 'target_date' => now()->subDays(3), 'achieved_at' => null],
+                ['title' => '毎日 30 分の学習を 2 週間続ける', 'description' => null, 'target_date' => now()->subDays(5), 'achieved_at' => now()->subDays(6)],
+                ['title' => '基礎ターム教材を一通り読む', 'description' => '用語集も合わせて確認した。', 'target_date' => null, 'achieved_at' => now()->subDays(12)],
+            ]
+            : [
+                ['title' => '学習計画を立てる', 'description' => null, 'target_date' => null, 'achieved_at' => null],
+            ];
+
+        foreach ($goals as $goal) {
+            EnrollmentGoal::firstOrCreate(
+                ['enrollment_id' => $enrollment->id, 'title' => $goal['title']],
+                [
+                    'description' => $goal['description'],
+                    'target_date' => $goal['target_date']?->toDateString(),
+                    'achieved_at' => $goal['achieved_at'],
+                ],
+            );
+        }
+    }
+
+    /**
+     * demo student の受講登録に個人目標を 0〜3 件(達成済を含む)散らす。
+     */
+    private function seedDemoGoals(Enrollment $enrollment, int $i): void
+    {
+        $count = $i % 4;
+
+        for ($n = 0; $n < $count; $n++) {
+            $factory = EnrollmentGoal::factory()->forEnrollment($enrollment);
+            $factory = $n === 0 && $count >= 2 ? $factory->achieved() : $factory;
+
+            $factory->create();
+        }
     }
 }
