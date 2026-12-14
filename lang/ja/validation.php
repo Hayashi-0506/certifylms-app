@@ -31,6 +31,7 @@ return [
     ],
     'boolean' => ':attribute は true または false で指定してください。',
     'confirmed' => ':attribute と確認用の入力が一致しません。',
+    'current_password' => ':attribute が正しくありません。',
     'date' => ':attribute は有効な日付ではありません。',
     'date_equals' => ':attribute は :date と一致する日付を指定してください。',
     'date_format' => ':attribute は :format の形式で指定してください。',
