@@ -9,6 +9,7 @@ use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Notifications\Auth\ResetPasswordNotification;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -17,6 +18,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * プラン受講中のユーザーを表す Model。
@@ -27,6 +29,11 @@ use Illuminate\Notifications\Notifiable;
 class User extends Authenticatable
 {
     use HasFactory, HasUlids, Notifiable, SoftDeletes;
+
+    /**
+     * アイコン画像を保存する public disk 上のディレクトリ。
+     */
+    public const AVATAR_DIRECTORY = 'avatars';
 
     protected $fillable = [
         'name',
@@ -63,6 +70,42 @@ class User extends Authenticatable
         'plan_expires_at' => 'datetime',
         'max_meetings' => 'integer',
     ];
+
+    /**
+     * アイコン画像の表示用 URL。
+     *
+     * DB には public disk 上の相対パス(`avatars/{ulid}.{ext}`)を保存し、表示時に公開 URL へ変換する。
+     * `http(s)://` で始まる値(外部 URL)はそのまま返す。未設定は null(画面側でイニシャル表示)。
+     *
+     * @return Attribute<?string, never>
+     */
+    protected function avatarUrl(): Attribute
+    {
+        return Attribute::make(
+            get: function (?string $value): ?string {
+                if ($value === null || $value === '') {
+                    return null;
+                }
+
+                if (preg_match('#^https?://#i', $value) === 1) {
+                    return $value;
+                }
+
+                return Storage::disk('public')->url($value);
+            },
+        );
+    }
+
+    /**
+     * 本アプリがアップロードで保存したアイコン画像の相対パス。外部 URL や未設定の場合は null。
+     * 差し替え / 削除時に古い実ファイルを消す対象を判定するために使う。
+     */
+    public function storedAvatarPath(): ?string
+    {
+        $raw = $this->getRawOriginal('avatar_url');
+
+        return is_string($raw) && str_starts_with($raw, self::AVATAR_DIRECTORY.'/') ? $raw : null;
+    }
 
     /**
      * @return HasMany<UserStatusLog, $this>

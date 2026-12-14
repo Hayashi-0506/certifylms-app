@@ -8,6 +8,7 @@ use App\Enums\UserStatus;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * 開発用シードユーザー。
@@ -19,6 +20,8 @@ use Illuminate\Support\Facades\Hash;
  *    - coach@certify-lms.test / coach2@certify-lms.test (coach、複数指導者シナリオ)
  *    - student@certify-lms.test (student、in_progress、Plan は PlanSeeder で紐づけ)
  *    - student-noquota@certify-lms.test (student、in_progress、面談残数 0 = 予約拒否の確認用。Plan / 消化は依存 Seeder で紐づけ)
+ *    - student-graduated@certify-lms.test (student、graduated、修了済でもプロフィール設定を使えることの確認用)
+ *    - アイコン画像: coach@ / student-graduated@ は設定済(public disk の avatars/ に SVG を配置)、それ以外は未設定(イニシャル表示)
  *
  * 2. **状態網羅 demo データ**(Factory 生成): admin / coach 視点で「一覧画面に各 status が並ぶ」「フィルタが効く」を担保する。
  *    - student × invited × 2 (招待中、Plan 未確定)
@@ -58,7 +61,7 @@ class UserSeeder extends Seeder
             ])
             ->create();
 
-        User::factory()
+        $coachTaro = User::factory()
             ->coach()
             ->state([
                 'name' => 'コーチ太郎',
@@ -71,6 +74,7 @@ class UserSeeder extends Seeder
                 'meeting_url' => 'https://meet.google.com/coach-taro-room',
             ])
             ->create();
+        $this->attachSeedAvatar($coachTaro, 'coach-taro', '#2563eb');
 
         User::factory()
             ->coach()
@@ -113,6 +117,43 @@ class UserSeeder extends Seeder
                 'email_verified_at' => $now,
             ])
             ->create();
+
+        // 修了済(graduated)の受講生。プラン機能はロックされるが、プロフィール設定は引き続き使える。
+        // 過去 Plan / Enrollment / 修了証は PlanSeeder / CertificateSeeder が graduated 受講生として補完する。
+        $graduatedStudent = User::factory()
+            ->student()
+            ->graduated()
+            ->state([
+                'name' => '修了生一郎',
+                'email' => 'student-graduated@certify-lms.test',
+                'password' => $defaultPassword,
+                'bio' => '基本情報技術者試験に合格し、修了しました。',
+                'profile_setup_completed' => true,
+                'email_verified_at' => $now,
+                'plan_expires_at' => $now->copy()->subDays(14),
+            ])
+            ->create();
+        $this->attachSeedAvatar($graduatedStudent, 'student-graduated', '#059669');
+    }
+
+    /**
+     * アイコン画像設定済みの状態を作るため、氏名の頭文字入りの SVG を public disk の avatars/ に置いて紐づける。
+     * 画面からのアップロードと同じく avatar_url には相対パスを保存する(差し替え / 削除で実ファイルも消える)。
+     */
+    private function attachSeedAvatar(User $user, string $slug, string $color): void
+    {
+        $initial = htmlspecialchars(mb_substr((string) $user->name, 0, 1), ENT_QUOTES);
+        $svg = <<<SVG
+            <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+              <rect width="256" height="256" fill="{$color}"/>
+              <text x="50%" y="50%" dy=".35em" text-anchor="middle" font-family="sans-serif" font-size="120" fill="#ffffff">{$initial}</text>
+            </svg>
+            SVG;
+
+        $path = User::AVATAR_DIRECTORY."/seed-{$slug}.svg";
+        Storage::disk('public')->put($path, $svg);
+
+        $user->forceFill(['avatar_url' => $path])->save();
     }
 
     /**
