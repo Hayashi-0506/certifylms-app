@@ -10,6 +10,7 @@ use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\CoachAvailability;
 use App\Models\Enrollment;
+use App\Models\GoogleCalendarCredential;
 use App\Models\Meeting;
 use App\Models\MeetingMemo;
 use App\Models\MeetingQuotaTransaction;
@@ -26,6 +27,9 @@ use Illuminate\Database\Seeder;
  *   デモコーチ全員に最低 1 件の枠を入れて自動コーチ割当の動作確認をしやすくする。
  * - **Meeting 状態網羅**: 履歴 UI の各ステータスバッジ・フィルタ・状態遷移ボタンが見える状態を作る。
  *   reserved(今後数日) / completed(過去、メモあり) / canceled(refund 流れ済) の 3 状態を散らす。
+ * - **Google カレンダー連携**: コーチ太郎(coach@)を連携済み、コーチ花子(coach2@)を未連携にする。
+ *   トークンはダミー値。ローカルは GOOGLE_CALENDAR_DRIVER=fake で、連携済みコーチは毎日 GOOGLE_CALENDAR_FAKE_BUSY
+ *   (既定 20:00〜21:00)に Google の予定があるものとして予約画面の空き枠から外れる。
  * - **固定 student に最低 1 件ずつ**: 動作確認・スクショ撮影で安定して参照できるよう reserved × 1 / completed × 1 を確実に作る。
  *
  * 依存: UserSeeder → CertificationSeeder → EnrollmentSeeder の後に走る前提
@@ -36,6 +40,7 @@ final class MentoringSeeder extends Seeder
     public function run(): void
     {
         $this->seedCoachAvailabilities();
+        $this->seedGoogleCalendarCredentials();
         $this->seedFixedStudentMeetings();
         $this->seedNoQuotaStudentMeetings();
         $this->seedDemoMeetings();
@@ -90,6 +95,26 @@ final class MentoringSeeder extends Seeder
                 ->timeRange('13:00:00', '17:00:00')
                 ->create();
         }
+    }
+
+    /**
+     * コーチ太郎だけ Google カレンダー連携済みにする(コーチ花子は未連携のまま)。
+     */
+    private function seedGoogleCalendarCredentials(): void
+    {
+        $coach = User::query()->where('email', 'coach@certify-lms.test')->first();
+        if ($coach === null) {
+            return;
+        }
+
+        GoogleCalendarCredential::query()->create([
+            'user_id' => $coach->id,
+            'calendar_id' => 'coach-taro.calendar@example.com',
+            'access_token' => 'seed-dummy-access-token',
+            'refresh_token' => 'seed-dummy-refresh-token',
+            'token_expires_at' => now()->addYears(10),
+            'connected_at' => now()->subDays(7)->setTime(10, 0),
+        ]);
     }
 
     /**

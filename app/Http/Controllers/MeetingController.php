@@ -23,6 +23,7 @@ use App\Models\User;
 use App\Notifications\MeetingCanceledNotification;
 use App\Notifications\MeetingReservedNotification;
 use App\Services\CoachMeetingLoadService;
+use App\Services\GoogleCalendar\GoogleCalendarSyncService;
 use App\Services\MeetingAvailabilityService;
 use App\Services\MeetingQuotaService;
 use App\Services\NotificationDispatcher;
@@ -162,7 +163,8 @@ class MeetingController extends Controller
     /**
      * 受講生の予約申請。残面談回数を確認し、空き枠から過去実績最少のコーチを自動割当して reserved で確定する。
      * 同時刻 race condition は (coach_id, scheduled_at) UNIQUE 違反として検知し 409 へ変換する。
-     * 確定後、担当コーチへ予約をアプリ内通知 + メールで知らせる。
+     * 確定後、担当コーチが Google カレンダー連携済みならそのカレンダーへ予定を登録し(失敗しても予約は成立のまま)、
+     * 担当コーチへ予約をアプリ内通知 + メールで知らせる。
      */
     public function store(
         Enrollment $enrollment,
@@ -172,6 +174,7 @@ class MeetingController extends Controller
         MeetingQuotaService $quotaService,
         ConsumeQuotaAction $consumeAction,
         NotificationDispatcher $notifier,
+        GoogleCalendarSyncService $googleCalendar,
     ): RedirectResponse {
         $scheduledAt = Carbon::parse($request->validated('scheduled_at'));
         $topic = $request->validated('topic');
@@ -193,7 +196,7 @@ class MeetingController extends Controller
 
             $availabilityService->validateSlot($enrollment->certification, $scheduledAt);
 
-            $candidates = $this->findAvailableCoaches($enrollment->certification, $scheduledAt);
+            $candidates = $this->findAvailableCoaches($enrollment->certification, $scheduledAt, $availabilityService);
             if ($candidates->isEmpty()) {
                 throw new MeetingNoAvailableCoachException;
             }
@@ -221,6 +224,9 @@ class MeetingController extends Controller
             return $meeting->fresh();
         });
 
+        // コミット後: 担当コーチの Google カレンダーへ予定を登録(未連携なら何もしない / 失敗は report のみ)
+        $googleCalendar->createEventFor($meeting);
+
         // コミット後: 自動割当された担当コーチへ予約を通知
         $notifier->send($meeting->coach, new MeetingReservedNotification($meeting), actor: $student);
 
@@ -232,12 +238,14 @@ class MeetingController extends Controller
     /**
      * 当事者(受講生 or コーチ)による面談キャンセル。
      * reserved かつ開始前のみキャンセル可。消費済の面談回数 1 回分を返却する。
-     * キャンセル後、相手方(受講生 ⇄ コーチ)へアプリ内通知 + メールで知らせる。
+     * キャンセル後、コーチの Google カレンダーに登録した予定を削除し(失敗してもキャンセルは成立のまま)、
+     * 相手方(受講生 ⇄ コーチ)へアプリ内通知 + メールで知らせる。
      */
     public function cancel(
         Meeting $meeting,
         RefundQuotaAction $refundAction,
         NotificationDispatcher $notifier,
+        GoogleCalendarSyncService $googleCalendar,
     ): RedirectResponse {
         $this->authorize('cancel', $meeting);
 
@@ -260,8 +268,12 @@ class MeetingController extends Controller
             ]);
         });
 
-        // コミット後: キャンセルした当事者の相手方(受講生 ⇄ コーチ)へ通知
         $meeting->refresh()->loadMissing(['student', 'coach']);
+
+        // コミット後: 登録済みの Google カレンダーの予定を削除(未登録・連携解除済みなら何もしない / 失敗は report のみ)
+        $googleCalendar->deleteEventFor($meeting);
+
+        // コミット後: キャンセルした当事者の相手方(受講生 ⇄ コーチ)へ通知
         $notifier->send(
             [$meeting->student, $meeting->coach],
             new MeetingCanceledNotification($meeting, $actor),
@@ -319,12 +331,15 @@ class MeetingController extends Controller
 
     /**
      * 担当コーチ集合のうち、(1) 当該時刻に有効な availability 枠があり、
-     * (2) 当該時刻に reserved / completed の Meeting を持たないコーチ集合を返す。
+     * (2) 当該時刻に reserved / completed の Meeting を持たず、(3) Google カレンダー連携済みなら当該時刻に予定がないコーチ集合を返す。
      *
      * @return Collection<int, User>
      */
-    private function findAvailableCoaches(Certification $certification, Carbon $scheduledAt): Collection
-    {
+    private function findAvailableCoaches(
+        Certification $certification,
+        Carbon $scheduledAt,
+        MeetingAvailabilityService $availabilityService,
+    ): Collection {
         $time = $scheduledAt->format('H:i:s');
 
         return $certification->coaches()
@@ -338,6 +353,13 @@ class MeetingController extends Controller
                 $q->where('scheduled_at', $scheduledAt)
                     ->whereIn('status', [MeetingStatus::Reserved->value, MeetingStatus::Completed->value]);
             })
-            ->get();
+            ->with('googleCredential')
+            ->get()
+            ->reject(fn (User $coach) => $availabilityService->isBusyInGoogleCalendar(
+                $coach,
+                $scheduledAt,
+                $scheduledAt->copy()->addHour(),
+            ))
+            ->values();
     }
 }

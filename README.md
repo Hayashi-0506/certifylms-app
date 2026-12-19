@@ -141,5 +141,20 @@ sail bin pint --test     # 整形漏れの確認（CI 相当のチェック）
 `.env.example` をコピーするだけで、すべての機能がローカルで動作します（メールは Mailpit に配信されます）。
 
 - `PUSHER_*` — チャットのリアルタイム配信に使用します。有効にする場合は Pusher のキーを取得して設定し、`BROADCAST_DRIVER=pusher` に変更してください。未設定（既定の `BROADCAST_DRIVER=log`）でもメッセージの送受信自体は動作し、相手画面へのリアルタイム反映のみ行われません
+- `GOOGLE_CALENDAR_*` / `GOOGLE_CLIENT_*` — コーチの Google カレンダー連携に使用します（下記）
+
+### Google カレンダー連携
+
+コーチは「設定 > 面談設定」から自分の Google アカウントを連携できます。連携すると、Google カレンダーに予定がある時刻が受講生の予約画面の空き枠から外れ、予約が成立した面談はコーチの Google カレンダー（プライマリカレンダー）に登録され、キャンセルされると削除されます。
+
+- **ローカル（既定）**: `.env.example` は `GOOGLE_CALENDAR_DRIVER=fake` です。Google には接続せず、「連携する」を押すとそのまま連携済みになります。連携済みのコーチは毎日 `GOOGLE_CALENDAR_FAKE_BUSY`（既定 `20:00-21:00`）に Google の予定があるものとして扱われます。初期データでは、コーチ太郎（coach@certify-lms.test）が連携済み、コーチ花子（coach2@certify-lms.test）が未連携です
+- **実際の Google と連携する場合**:
+  1. Google Cloud Console でプロジェクトを作り、Google Calendar API を有効にする
+  2. OAuth 同意画面を設定し、スコープ `openid` / `email` / `.../auth/calendar.events` / `.../auth/calendar.freebusy` を追加する（テスト中はテストユーザーに自分のアカウントを追加）
+  3. 認証情報で「OAuth クライアント ID（ウェブアプリケーション）」を作り、承認済みのリダイレクト URI に `http://localhost:8000/settings/google-calendar/callback`（`GOOGLE_CALENDAR_REDIRECT_URI` と同じ値）を登録する
+  4. `.env` を `GOOGLE_CALENDAR_DRIVER=google` にし、`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` を設定する
+- Google との通信に失敗しても、空き枠の表示・予約・キャンセルは止まりません（その時点では Google の予定を考慮せず、予定の登録・削除も行わずに続行し、失敗はログに記録します）
+
+> **本番運用での注意**: 連携のアクセストークン・リフレッシュトークンは `google_calendar_credentials` テーブルに**平文**で保存しています。本番環境では、Eloquent の `encrypted` キャスト等でトークンを暗号化して保存することを推奨します。
 
 新しい環境変数やセットアップ手順を追加した場合は、`.env.example` と本 README に追記し、チームの誰でも環境を再現できる状態を保ってください。
