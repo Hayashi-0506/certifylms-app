@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Enums\MeetingReminderWindow;
 use App\Enums\MeetingStatus;
+use Carbon\CarbonInterface;
 use Database\Factories\MeetingFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
@@ -21,7 +24,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * 直接指定することはない(予約処理が自動決定する)。
  *
  * 関連: Enrollment(受講登録) / User(coach / student / canceledBy) / MeetingMemo(1:1) / MeetingQuotaTransaction(消費トランザクション)
- * scope: upcoming / past / forCoach(coach) / forStudent(student)
+ *       / MeetingReminder(リマインダー配信記録)
+ * scope: upcoming / past / forCoach(coach) / forStudent(student) / dueForReminder(window, now)
  */
 class Meeting extends Model
 {
@@ -101,6 +105,14 @@ class Meeting extends Model
     }
 
     /**
+     * @return HasMany<MeetingReminder, $this>
+     */
+    public function reminders(): HasMany
+    {
+        return $this->hasMany(MeetingReminder::class);
+    }
+
+    /**
      * 今後の予約(予約済 かつ 開始時刻が未来)に絞る。dashboard / 履歴 upcoming タブで利用。
      */
     public function scopeUpcoming(Builder $query): Builder
@@ -129,5 +141,32 @@ class Meeting extends Model
     public function scopeForStudent(Builder $query, User $student): Builder
     {
         return $query->where('student_id', $student->id);
+    }
+
+    /**
+     * 指定タイミングのリマインダーを送るべき面談に絞る(予約済 かつ 時間帯が該当 かつ そのタイミングで未配信)。
+     *
+     * - 前日(eve): 開始時刻が $now の翌日(暦日 00:00〜24:00)
+     * - 1 時間前(one_hour_before): 開始時刻が $now より後 かつ $now + 60 分以内
+     *
+     * 1 時間前の範囲を「60 分以内」と幅で取るのは、定期実行が 1 回失敗・遅延しても次回の実行で拾えるようにするため。
+     */
+    public function scopeDueForReminder(Builder $query, MeetingReminderWindow $window, CarbonInterface $now): Builder
+    {
+        $query->where('status', MeetingStatus::Reserved->value);
+
+        match ($window) {
+            MeetingReminderWindow::Eve => $query
+                ->where('scheduled_at', '>=', $now->copy()->addDay()->startOfDay())
+                ->where('scheduled_at', '<', $now->copy()->addDays(2)->startOfDay()),
+            MeetingReminderWindow::OneHourBefore => $query
+                ->where('scheduled_at', '>', $now)
+                ->where('scheduled_at', '<=', $now->copy()->addMinutes(60)),
+        };
+
+        return $query->whereDoesntHave(
+            'reminders',
+            fn (Builder $reminders) => $reminders->where('window', $window->value),
+        );
     }
 }
