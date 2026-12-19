@@ -1,0 +1,68 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Notifications;
+
+use App\Enums\MeetingReminderWindow;
+use App\Enums\NotificationType;
+use App\Models\Meeting;
+use App\Models\User;
+
+/**
+ * 予約済み面談の事前リマインダー(前日 / 開始 1 時間前)を、面談の当事者(受講生・担当コーチ)へ知らせる通知。
+ *
+ * 本文に「相手の名前」を入れるため、受信者ごとにインスタンスを作って送る(受講生にはコーチ名、コーチには受講生名)。
+ */
+final class MeetingReminderNotification extends AppNotification
+{
+    public function __construct(
+        public readonly Meeting $meeting,
+        public readonly MeetingReminderWindow $window,
+        public readonly User $recipient,
+    ) {}
+
+    public function type(): NotificationType
+    {
+        return NotificationType::MeetingReminder;
+    }
+
+    public function title(): string
+    {
+        return match ($this->window) {
+            MeetingReminderWindow::Eve => '明日、面談の予定があります',
+            MeetingReminderWindow::OneHourBefore => 'まもなく面談が始まります(1 時間前)',
+        };
+    }
+
+    public function message(): string
+    {
+        $this->meeting->loadMissing(['student', 'coach']);
+
+        $message = sprintf(
+            '%s との面談: %s〜%s',
+            $this->counterpartLabel(),
+            $this->meeting->scheduled_at->format('Y/m/d H:i'),
+            $this->meeting->scheduled_at->copy()->addMinutes(60)->format('H:i'),
+        );
+
+        return $this->meeting->topic ? $message.' / 相談内容: '.self::preview($this->meeting->topic, 60) : $message;
+    }
+
+    public function path(): string
+    {
+        return route('meetings.show', $this->meeting, false);
+    }
+
+    /**
+     * 受信者から見た面談相手の表示名。受講生にはコーチ名、コーチには受講生名を返す。
+     */
+    private function counterpartLabel(): string
+    {
+        if ($this->recipient->id === $this->meeting->coach_id) {
+            return ($this->meeting->student?->name ?? '受講生').' さん';
+        }
+
+        return ($this->meeting->coach?->name ?? '担当').' コーチ';
+    }
+}
