@@ -8,13 +8,14 @@ use App\Http\Requests\Notification\IndexRequest;
 use App\UseCases\Notification\IndexAction;
 use App\UseCases\Notification\MarkAllAsReadAction;
 use App\UseCases\Notification\MarkAsReadAction;
+use App\UseCases\Notification\ShowAction;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\View\View;
 
 /**
- * アプリ内通知の一覧・既読化 Controller(認証ユーザー共通、本人宛の通知のみ)。
+ * アプリ内通知の一覧・詳細・既読化 Controller(認証ユーザー共通、本人宛の通知のみ)。
  * 入口はサイドバーの「通知」項目。
  */
 class NotificationController extends Controller
@@ -28,6 +29,18 @@ class NotificationController extends Controller
             'notifications' => $action($user, $tab),
             'unreadCount' => $user->unreadNotifications()->count(),
             'tab' => $tab,
+        ]);
+    }
+
+    /**
+     * 通知詳細ページ。遷移先の業務画面を持たない通知(運営お知らせ等)の本文全文を表示する。
+     */
+    public function show(DatabaseNotification $notification, ShowAction $action): View
+    {
+        $this->authorize('view', $notification);
+
+        return view('notifications.show', [
+            'notification' => $action($notification),
         ]);
     }
 
