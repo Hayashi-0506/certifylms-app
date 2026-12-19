@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\AnnouncementController;
 use App\Http\Controllers\Auth\OnboardingController;
 use App\Http\Controllers\BrowseController;
 use App\Http\Controllers\CertificationCatalogController;
@@ -263,6 +264,12 @@ Route::middleware(['auth', 'role:admin'])->prefix('admin')->group(function () {
         ->except(['show', 'create', 'edit'])
         ->names('admin.certification-categories');
 
+    // 管理者お知らせ(受講生集合への一斉配信。配信は不可逆のため編集 / 削除 / 再配信のルートは設けない)
+    Route::resource('announcements', AnnouncementController::class)
+        ->only(['index', 'create', 'store', 'show'])
+        ->parameters(['announcements' => 'announcement'])
+        ->names('admin.announcements');
+
     // 受講登録管理 — 試験日変更 / 手動学習中止のみ admin 専用(一覧 / 詳細は全ロール共有 group 側に定義)
     Route::patch('enrollments/{enrollment}/exam-date', [EnrollmentManagementController::class, 'updateExamDate'])
         ->name('admin.enrollments.updateExamDate');
@@ -481,11 +488,12 @@ Route::middleware('auth')->group(function () {
 });
 
 // ============================================================
-// 認証ユーザー共通 — 通知(一覧 / 既読化。本人宛のみ NotificationPolicy で制御)
+// 認証ユーザー共通 — 通知(一覧 / 詳細 / 既読化。本人宛のみ NotificationPolicy で制御)
 // ============================================================
 Route::middleware('auth')->prefix('notifications')->name('notifications.')->group(function () {
     Route::get('/', [NotificationController::class, 'index'])->name('index');
     Route::post('read-all', [NotificationController::class, 'markAllAsRead'])->name('markAllAsRead');
+    Route::get('{notification}', [NotificationController::class, 'show'])->name('show');
     Route::post('{notification}/read', [NotificationController::class, 'markAsRead'])->name('markAsRead');
 });
 
