@@ -13,6 +13,7 @@ use App\Models\Certificate;
 use App\Models\Certification;
 use App\Models\Enrollment;
 use App\Models\EnrollmentGoal;
+use App\Models\EnrollmentNote;
 use App\Models\EnrollmentStatusLog;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
@@ -28,7 +29,9 @@ use Illuminate\Support\Carbon;
  *    - `student@certify-lms.test` を CertificationSeeder 投入の published 資格 4 件に learning で登録(ダッシュボードの合格可能性バンド safe / warning / danger / データ不足 を 1 画面で網羅するため)
  *    - 1 件目に達成済 / 未達成の個人目標を混在させて 5 件、2 件目に未達成 1 件を追加
  *      (達成 / 未達成の視覚区別・表示順・達成マーク / 解除・編集 / 削除の即時確認用)
- *    - coach@(`coach1`) / coach2@ / admin@ が固定 student の Enrollment にメモを残す(他コーチ越境拒否シナリオ用)
+ *    - coach@(`coach1`) / coach2@ / admin@ が固定 student の Enrollment にコーチメモを残す
+ *      (1 件目: coach1 + admin / 3 件目: coach1 + coach2 が混在 / 4 件目: coach2 のみ = coach1 の担当外。
+ *       編集・削除の出し分け、管理者の越境操作、担当外の閲覧拒否、受講生本人には見えないことの確認用)
  *
  * 2. **状態網羅 demo データ**(Factory + state + count): 一覧 / フィルタ / 状態遷移ボタン / 認可境界が各 status で動くことを実機確認する。
  *    - learning(基礎ターム)/ learning(実践ターム)/ passed / failed / learning(試験日未設定) の 5 パターンを demo student に循環配分
@@ -159,6 +162,8 @@ final class EnrollmentSeeder extends Seeder
             if ($index <= 1) {
                 $this->seedFixedStudentGoals($enrollment, $index);
             }
+
+            $this->seedFixedStudentNotes($enrollment, $index, $admin);
         }
     }
 
@@ -209,6 +214,7 @@ final class EnrollmentSeeder extends Seeder
 
             $this->seedStatusLogs($enrollment, $pattern['state'], $student);
             $this->seedDemoGoals($enrollment, $i);
+            $this->seedDemoNotes($enrollment, $i);
 
             if ($pattern['state'] === 'passed') {
                 $this->issueCertificate($enrollment, $passedAt);
@@ -307,6 +313,71 @@ final class EnrollmentSeeder extends Seeder
             $factory = $n === 0 && $count >= 2 ? $factory->achieved() : $factory;
 
             $factory->create();
+        }
+    }
+
+    /**
+     * 固定 student の受講登録にコーチメモを投入する。資格の担当割当(CertificationSeeder)に合わせて作成者を分ける:
+     * - 1 件目(coach1 担当): coach1 × 2 + admin × 1
+     * - 3 件目(coach1 / coach2 両担当): coach1 × 1 + coach2 × 1
+     * - 4 件目(coach2 担当 = coach1 の担当外): coach2 × 1
+     * 本文で firstOrCreate し、再実行しても重複させない。
+     */
+    private function seedFixedStudentNotes(Enrollment $enrollment, int $index, ?User $admin): void
+    {
+        $coach1 = User::query()->where('email', 'coach@certify-lms.test')->first();
+        $coach2 = User::query()->where('email', 'coach2@certify-lms.test')->first();
+
+        $notes = match ($index) {
+            0 => [
+                [$coach1, 'Q&A でサブネット計算に躓いていた。演習問題の解説ページを案内済み。', 10],
+                [$coach1, '最近 chat の応答が遅れている。次回面談で学習時間の確保状況を確認したい。', 4],
+                [$admin, '運営メモ: 受験日の変更希望あり。次回面談で本人の意向を確認してください。', 2],
+            ],
+            2 => [
+                [$coach1, 'リスニングの Part 3 で失点が多い。シャドーイング教材を紹介した。', 6],
+                [$coach2, '(申し送り) 次回面談では模試の結果を一緒に振り返る予定です。', 1],
+            ],
+            3 => [
+                [$coach2, '仕訳の基本は定着している。次は精算表の演習に進む。', 3],
+            ],
+            default => [],
+        };
+
+        foreach ($notes as [$author, $body, $daysAgo]) {
+            if ($author === null) {
+                continue;
+            }
+
+            $note = EnrollmentNote::firstOrCreate(
+                ['enrollment_id' => $enrollment->id, 'body' => $body],
+                ['author_id' => $author->id],
+            );
+
+            if ($note->wasRecentlyCreated) {
+                $note->forceFill(['created_at' => now()->subDays($daysAgo), 'updated_at' => now()->subDays($daysAgo)])->save();
+            }
+        }
+    }
+
+    /**
+     * demo student の受講登録に、担当コーチ(複数なら交互)のメモを 1〜2 件散らす。担当コーチがいない資格には投入しない。
+     */
+    private function seedDemoNotes(Enrollment $enrollment, int $i): void
+    {
+        $coaches = $enrollment->certification()->first()?->coaches()->orderBy('email')->get() ?? collect();
+
+        if ($coaches->isEmpty()) {
+            return;
+        }
+
+        $count = 1 + $i % 2;
+
+        for ($n = 0; $n < $count; $n++) {
+            EnrollmentNote::factory()
+                ->forEnrollment($enrollment)
+                ->byAuthor($coaches->get(($i + $n) % $coaches->count()))
+                ->create(['created_at' => now()->subDays(($n + 1) * 3)]);
         }
     }
 }
