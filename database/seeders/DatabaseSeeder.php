@@ -32,6 +32,7 @@ class DatabaseSeeder extends Seeder
             ChatSeeder::class,
             QaBoardSeeder::class,
             CertificateSeeder::class,
+            CertificatePdfSeeder::class,
             NotificationSeeder::class,
             AnnouncementSeeder::class,
             AiChatSeeder::class,

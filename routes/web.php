@@ -7,6 +7,7 @@ use App\Http\Controllers\AiChat\AiChatMessageController;
 use App\Http\Controllers\AnnouncementController;
 use App\Http\Controllers\Auth\OnboardingController;
 use App\Http\Controllers\BrowseController;
+use App\Http\Controllers\CertificateDownloadController;
 use App\Http\Controllers\CertificationCatalogController;
 use App\Http\Controllers\CertificationCategoryController;
 use App\Http\Controllers\CertificationCoachAssignmentController;
@@ -90,6 +91,11 @@ Route::middleware('auth')->group(function () {
     Route::get('enrollments/{enrollment}', [EnrollmentController::class, 'show'])
         ->withTrashed()
         ->name('enrollments.show');
+
+    // 修了証 PDF ダウンロード(3 ロール共有: student=本人 / coach=担当資格 / admin=全件)。
+    // 卒業した受講生も本人の修了証を取得できるよう active-learning は掛けない。認可は CertificatePolicy::download。
+    Route::get('certificates/{certificate}/download', CertificateDownloadController::class)
+        ->name('certificates.download');
 });
 
 // ============================================================
