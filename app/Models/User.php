@@ -249,6 +249,16 @@ class User extends Authenticatable
     }
 
     /**
+     * 追加面談パックの購入記録(S-A-03)。
+     *
+     * @return HasMany<Payment, $this>
+     */
+    public function payments(): HasMany
+    {
+        return $this->hasMany(Payment::class);
+    }
+
+    /**
      * @return HasMany<LearningSession, $this>
      */
     public function learningSessions(): HasMany

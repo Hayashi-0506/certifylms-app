@@ -143,6 +143,7 @@ sail bin pint --test     # 整形漏れの確認（CI 相当のチェック）
 - `PUSHER_*` — チャットのリアルタイム配信に使用します。有効にする場合は Pusher のキーを取得して設定し、`BROADCAST_DRIVER=pusher` に変更してください。未設定（既定の `BROADCAST_DRIVER=log`）でもメッセージの送受信自体は動作し、相手画面へのリアルタイム反映のみ行われません
 - `GOOGLE_CALENDAR_*` / `GOOGLE_CLIENT_*` — コーチの Google カレンダー連携に使用します（下記）
 - `AI_CHAT_*` / `GEMINI_*` — 受講生の AI 相談（Gemini）に使用します（下記）
+- `STRIPE_*` — 受講生の追加面談購入（Stripe 決済）に使用します（下記）
 
 ### Google カレンダー連携
 
@@ -181,5 +182,46 @@ sail bin pint --test     # 整形漏れの確認（CI 相当のチェック）
 | `GEMINI_TIMEOUT` | `60` | Gemini の応答を待つ上限（秒） |
 
 - AI 応答のモデル名・トークン数・応答時間は `ai_chat_message_metrics` テーブルと `storage/logs/ai-chat-*.log` に記録します（受講生には表示しません）。ログに質問・回答の本文は残しません
+
+### 追加面談購入（Stripe）
+
+学習中の受講生は、ダッシュボード・面談予約画面・面談回数履歴の「追加面談を購入」から面談パックを選び、Stripe の決済画面（Stripe Checkout）で支払います。決済が完了すると、購入した回数が残面談回数に加算されます。カード情報は Stripe の画面で入力し、本アプリには届きません。
+
+- **ローカル（既定）**: `.env.example` は `STRIPE_DRIVER=fake` です。Stripe には接続せず、「このパックを購入」を押すと決済画面を飛ばして完了画面に進み、その場で残面談回数が加算されます
+- **初期データ**: 受講生（student@certify-lms.test）に購入記録が 3 件（完了 / 決済待ち / 失敗）あり、完了の 5 回分だけが残面談回数に入っています。面談残数なしの受講生（student-noquota@certify-lms.test）には失敗が 1 件あり、残数 0 のまま購入を試せます。管理者の「面談パック」詳細画面で、パックごとの購入記録を状態つきで確認できます
+- **加算の仕組み**: 決済結果は Stripe からの通知（Webhook、`POST /webhooks/stripe`）で受け取ります。通知は署名（`Stripe-Signature` ヘッダ）を `STRIPE_WEBHOOK_SECRET` で検証し、検証できないものは 400 で拒否します。同じ通知が何度届いても加算は 1 回だけです。通知より先に完了画面に戻ってきた場合も、完了画面で Stripe に決済状態を問い合わせて加算します
+
+#### Stripe のテストモードで通知の受信を試す手順
+
+1. [Stripe ダッシュボード](https://dashboard.stripe.com/test/apikeys)（テストモード）でシークレットキー（`sk_test_...`）を確認する
+2. [Stripe CLI](https://docs.stripe.com/stripe-cli) をインストールし、`stripe login` する
+3. 通知をローカルへ転送する（表示される署名シークレット `whsec_...` を控える）
+
+    ```bash
+    stripe listen --forward-to localhost:8000/webhooks/stripe
+    ```
+
+4. `.env` を次のように設定し、`sail artisan config:clear` する
+
+    ```dotenv
+    STRIPE_DRIVER=stripe
+    STRIPE_SECRET=sk_test_...
+    STRIPE_WEBHOOK_SECRET=whsec_...   # 手順 3 で表示された値
+    ```
+
+5. 受講生でログインし、「追加面談を購入」からパックを選ぶ。Stripe の決済画面でテストカード `4242 4242 4242 4242`（有効期限は未来の日付、CVC は任意の 3 桁）を入力して支払う
+6. `stripe listen` の画面に `checkout.session.completed` が `[200]` で届き、面談回数履歴に「購入」行が増えることを確認する。決済画面で「戻る」を押した場合は残数は変わらず、30 分後に Stripe から `checkout.session.expired` が届いて購入記録が「失敗」になります
+7. 同じ通知の再送は `stripe events resend <イベント ID>` で試せます（残数は増えません）
+
+| 環境変数 | 既定値 | 内容 |
+|---|---|---|
+| `STRIPE_DRIVER` | `stripe`（`.env.example` は `fake`） | `stripe` = 実際の Stripe / `fake` = Stripe に接続しないローカル確認用 |
+| `STRIPE_SECRET` | （空） | Stripe のシークレットキー。`stripe` のときに必須 |
+| `STRIPE_WEBHOOK_SECRET` | （空） | Webhook の署名シークレット。未設定のときは通知をすべて拒否します（`fake` でも同じ） |
+| `STRIPE_WEBHOOK_TOLERANCE` | `300` | 署名のタイムスタンプの許容誤差（秒）。これより古い通知は拒否します |
+| `STRIPE_CHECKOUT_EXPIRES_MINUTES` | `30` | 決済画面の有効期限（分、Stripe の下限は 30） |
+
+- 通貨は円のみ、都度購入のみです。返金は Stripe ダッシュボードから手動で行います（本アプリの残数・購入記録は自動では変わりません）
+- 通知の受信結果・残数の加算・異常（署名不正、金額の不一致など）は `storage/logs/stripe-*.log` に記録します
 
 新しい環境変数やセットアップ手順を追加した場合は、`.env.example` と本 README に追記し、チームの誰でも環境を再現できる状態を保ってください。

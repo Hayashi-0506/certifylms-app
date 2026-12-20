@@ -136,6 +136,15 @@ return [
             'days' => 14,
             'replace_placeholders' => true,
         ],
+
+        // 追加面談購入(S-A-03): Stripe からの決済通知の受信・残数加算・異常(署名不正 / 金額不一致など)を記録する
+        'stripe' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/stripe.log'),
+            'level' => env('LOG_LEVEL', 'info'),
+            'days' => 30,
+            'replace_placeholders' => true,
+        ],
     ],
 
 ];
