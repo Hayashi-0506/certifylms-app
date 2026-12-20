@@ -11,6 +11,7 @@ use App\Models\MockExam;
 use App\Models\MockExamSession;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 /**
@@ -20,6 +21,14 @@ use Tests\TestCase;
 class EnrollmentControllerTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // 修了証受領で生成される PDF を実ストレージに書かない
+        Storage::fake('private');
+    }
 
     public function test_index_returns_student_enrollments_only(): void
     {
