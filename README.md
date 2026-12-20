@@ -120,6 +120,23 @@ http://localhost:8000 にアクセスし、下記の[ログインアカウント
 | coach2@certify-lms.test | 担当外の基本情報技術者試験の修了証 URL を開くと 403 になる |
 | admin@certify-lms.test | どの資格の修了証もダウンロードできる |
 
+### 通知ポップオーバー（通知 JSON API）
+
+受講生とコーチは、TopBar のベルを押すとその場で最新の通知（20 件）をポップオーバーで確認できます。行を押すと既読になって該当画面へ移動し、「全件既読」で未読をまとめて既読にできます。すべての通知は「すべての通知を見る」から一覧ページ（`/notifications`）で見られます。管理者は対象外で、ベルを押すと従来どおり一覧ページへ移動します。
+
+ポップオーバーは通知 JSON API（`/api/v1/notifications`）を Sanctum の SPA Cookie 認証で呼び出します。ログイン中のセッション Cookie と CSRF トークン（`GET /sanctum/csrf-cookie` で受け取る `XSRF-TOKEN` Cookie を `X-XSRF-TOKEN` ヘッダで返す）の両方がそろったリクエストだけが通ります。
+
+| HTTP | パス | 内容 |
+|---|---|---|
+| GET | `/api/v1/notifications?tab=all\|unread` | 本人宛の通知（新しい順に 20 件）と未読件数 |
+| POST | `/api/v1/notifications/{notification}/read` | 1 件を既読化し、遷移先と未読件数を返す（他人の通知は 403） |
+| POST | `/api/v1/notifications/read-all` | 本人宛の未読をまとめて既読化 |
+
+`migrate:fresh --seed` で、student@certify-lms.test と coach@certify-lms.test に既読・未読が混ざった通知が 26 件ずつ入ります。
+
+- 同一オリジン（`http://localhost:8000`）で動かす場合、追加の設定は要りません
+- フロントエンドを別オリジンに置く場合は、`.env` の `SANCTUM_STATEFUL_DOMAINS` に FE のホスト（ポート込み）、`CORS_ALLOWED_ORIGINS` に FE のオリジンを追加し、`SESSION_DOMAIN` を共通の親ドメインにします
+
 > 本サービスは**招待制**です。公開の会員登録画面はありません。新規ユーザーを作るには、管理者でログイン → ユーザー管理から招待 → Mailpit で招待メールの URL を開く → オンボーディング登録、という流れになります。
 
 ## テスト
