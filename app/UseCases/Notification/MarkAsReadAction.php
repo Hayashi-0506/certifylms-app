@@ -21,6 +21,14 @@ final class MarkAsReadAction
             $notification->markAsRead();
         }
 
+        return self::destinationOf($notification);
+    }
+
+    /**
+     * 行クリック後の遷移先。通知一覧画面(フォーム POST)と通知 JSON API(ポップオーバー)で同じ判定を使う。
+     */
+    public static function destinationOf(DatabaseNotification $notification): string
+    {
         $url = is_array($notification->data) ? ($notification->data['url'] ?? null) : null;
 
         if (is_string($url) && str_starts_with($url, '/') && ! str_starts_with($url, '//')) {
