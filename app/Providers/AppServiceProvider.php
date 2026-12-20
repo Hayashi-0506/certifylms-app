@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Services\AiChat\AiChatLlmClient;
+use App\Services\AiChat\FakeAiChatClient;
+use App\Services\AiChat\GeminiAiChatClient;
 use App\Services\GoogleCalendar\FakeGoogleCalendarClient;
 use App\Services\GoogleCalendar\GoogleApiCalendarClient;
 use App\Services\GoogleCalendar\GoogleCalendarClient;
@@ -38,6 +41,22 @@ class AppServiceProvider extends ServiceProvider
 
         // 空き状況のメモ化を 1 リクエストの中だけで効かせる
         $this->app->scoped(GoogleCalendarSyncService::class);
+
+        // AI 相談(S-A-02): driver で Gemini / fake を切り替える。fake はテストで状態を書き換えられるよう scoped
+        $this->app->scoped(AiChatLlmClient::class, function () {
+            $config = config('ai-chat');
+
+            if (($config['driver'] ?? 'gemini') === 'fake') {
+                return new FakeAiChatClient;
+            }
+
+            return new GeminiAiChatClient(
+                apiKey: $config['gemini']['api_key'] ?? null,
+                model: (string) ($config['gemini']['model'] ?? 'gemini-3.8-flash'),
+                baseUrl: (string) ($config['gemini']['base_url'] ?? 'https://generativelanguage.googleapis.com/v1beta'),
+                timeout: (float) ($config['gemini']['timeout'] ?? 60),
+            );
+        });
     }
 
     public function boot(): void

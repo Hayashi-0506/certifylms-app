@@ -142,6 +142,7 @@ sail bin pint --test     # 整形漏れの確認（CI 相当のチェック）
 
 - `PUSHER_*` — チャットのリアルタイム配信に使用します。有効にする場合は Pusher のキーを取得して設定し、`BROADCAST_DRIVER=pusher` に変更してください。未設定（既定の `BROADCAST_DRIVER=log`）でもメッセージの送受信自体は動作し、相手画面へのリアルタイム反映のみ行われません
 - `GOOGLE_CALENDAR_*` / `GOOGLE_CLIENT_*` — コーチの Google カレンダー連携に使用します（下記）
+- `AI_CHAT_*` / `GEMINI_*` — 受講生の AI 相談（Gemini）に使用します（下記）
 
 ### Google カレンダー連携
 
@@ -156,5 +157,29 @@ sail bin pint --test     # 整形漏れの確認（CI 相当のチェック）
 - Google との通信に失敗しても、空き枠の表示・予約・キャンセルは止まりません（その時点では Google の予定を考慮せず、予定の登録・削除も行わずに続行し、失敗はログに記録します）
 
 > **本番運用での注意**: 連携のアクセストークン・リフレッシュトークンは `google_calendar_credentials` テーブルに**平文**で保存しています。本番環境では、Eloquent の `encrypted` キャスト等でトークンを暗号化して保存することを推奨します。
+
+### AI 相談（Gemini）
+
+学習中の受講生は、全画面右下のボタン（フローティングウィジェット）とサイドバーの「AI 相談」から、生成 AI（Gemini）に学習相談ができます。教材画面から開くとその教材の内容を、それ以外では受講生の既定の資格を踏まえて回答します。
+
+- **ローカル（既定）**: `.env.example` は `AI_CHAT_DRIVER=fake` です。Gemini には接続せず、ダミーの応答を返します。初期データでは、受講生（student@certify-lms.test）に 4 件の会話（教材から始めた会話・AI 応答がエラーの会話を含む）が入っています
+- **実際の Gemini を使う場合**:
+  1. [Google AI Studio](https://aistudio.google.com/apikey) で API キーを発行する
+  2. `.env` を `AI_CHAT_DRIVER=gemini` にし、`GEMINI_API_KEY` を設定する（モデルは `GEMINI_MODEL`、既定 `gemini-3.8-flash`）
+  3. `sail artisan config:clear`
+- `AI_CHAT_DRIVER=gemini` で `GEMINI_API_KEY` が空のときは、AI 相談の画面と送信時に「利用できない」旨を案内し、Gemini には送りません
+- その他の設定（`config/ai-chat.php`）
+
+| 環境変数 | 既定値 | 内容 |
+|---|---|---|
+| `AI_CHAT_ENABLED` | `true` | `false` で機能全体を無効化（ウィジェット・サイドバーの入口を隠し、`/ai-chat` 配下は 404） |
+| `AI_CHAT_DAILY_LIMIT` | `30` | 受講生 1 人あたりの 1 日（0:00〜24:00）の送信回数の上限。AI 応答に失敗した送信も数える |
+| `AI_CHAT_HISTORY_LIMIT` | `20` | AI への入力に引き継ぐ直近のメッセージ件数 |
+| `AI_CHAT_SECTION_BODY_LIMIT` | `3000` | 教材から始めた会話で AI に添える教材本文の最大文字数（`0` で本文は添えない） |
+| `AI_CHAT_AUTO_TITLE` | `true` | `false` で会話タイトルの AI 自動生成を止める |
+| `AI_CHAT_SYSTEM_PROMPT` | （config に記載） | システムプロンプト |
+| `GEMINI_TIMEOUT` | `60` | Gemini の応答を待つ上限（秒） |
+
+- AI 応答のモデル名・トークン数・応答時間は `ai_chat_message_metrics` テーブルと `storage/logs/ai-chat-*.log` に記録します（受講生には表示しません）。ログに質問・回答の本文は残しません
 
 新しい環境変数やセットアップ手順を追加した場合は、`.env.example` と本 README に追記し、チームの誰でも環境を再現できる状態を保ってください。
