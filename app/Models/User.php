@@ -175,6 +175,16 @@ class User extends Authenticatable
     }
 
     /**
+     * AI 相談の会話(受講生本人のもの、S-A-02)。
+     *
+     * @return HasMany<AiChatConversation, $this>
+     */
+    public function aiChatConversations(): HasMany
+    {
+        return $this->hasMany(AiChatConversation::class);
+    }
+
+    /**
      * @return HasMany<Certificate, $this>
      */
     public function certificates(): HasMany
