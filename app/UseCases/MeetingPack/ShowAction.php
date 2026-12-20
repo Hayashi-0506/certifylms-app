@@ -7,15 +7,21 @@ namespace App\UseCases\MeetingPack;
 use App\Models\MeetingPack;
 
 /**
- * 面談パック詳細表示用に、メタ情報(作成者 / 最終更新者)を読み込むユースケース。
- *
- * 購入履歴(Payment)は追加面談購入動線のチケットで導入されるため本チケットでは読み込まない。
- * 画面側は `class_exists(Payment::class)` で判定し、未導入の間は「購入はまだありません」を表示する。
+ * 面談パック詳細表示用に、メタ情報(作成者 / 最終更新者)と直近 20 件の購入記録(購入者つき)を読み込むユースケース。
  */
 final class ShowAction
 {
+    public const RECENT_PAYMENTS_LIMIT = 20;
+
     public function __invoke(MeetingPack $plan): MeetingPack
     {
-        return $plan->load(['createdBy', 'updatedBy']);
+        return $plan->load([
+            'createdBy',
+            'updatedBy',
+            'payments' => fn ($q) => $q->with('user')
+                ->latest()
+                ->orderByDesc('id')
+                ->limit(self::RECENT_PAYMENTS_LIMIT),
+        ]);
     }
 }

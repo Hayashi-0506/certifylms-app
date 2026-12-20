@@ -48,4 +48,19 @@ return [
         'fake_busy' => env('GOOGLE_CALENDAR_FAKE_BUSY', '20:00-21:00'),
     ],
 
+    /*
+    | 追加面談購入(S-A-03)。決済画面は Stripe Checkout に任せ、決済結果は Webhook で受け取る。
+    | driver: stripe = 実際の Stripe API / fake = Stripe に接続せず、決済画面を飛ばして完了扱いにするローカル確認・テスト用の実装
+    */
+    'stripe' => [
+        'driver' => env('STRIPE_DRIVER', 'stripe'),
+        'secret' => env('STRIPE_SECRET'),
+        // Webhook の署名検証に使う署名シークレット(whsec_...)。未設定のときは通知をすべて拒否する
+        'webhook_secret' => env('STRIPE_WEBHOOK_SECRET'),
+        // 署名のタイムスタンプの許容誤差(秒)。古い通知の再送(リプレイ)を拒否する
+        'webhook_tolerance' => (int) env('STRIPE_WEBHOOK_TOLERANCE', 300),
+        // 決済画面の有効期限(分)。Stripe の下限は 30 分。期限が切れた購入は「失敗」になる
+        'checkout_expires_minutes' => (int) env('STRIPE_CHECKOUT_EXPIRES_MINUTES', 30),
+    ],
+
 ];

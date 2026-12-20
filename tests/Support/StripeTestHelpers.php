@@ -1,0 +1,91 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Support;
+
+use App\Models\MeetingPack;
+use App\Models\Payment;
+use App\Models\User;
+use App\Services\MeetingQuotaService;
+use App\Services\Stripe\FakeStripeGateway;
+use App\Services\Stripe\StripeGateway;
+use Illuminate\Testing\TestResponse;
+
+/**
+ * 追加面談購入(S-A-03)のテスト用ヘルパ。
+ */
+trait StripeTestHelpers
+{
+    protected FakeStripeGateway $stripe;
+
+    protected function useFakeStripe(): FakeStripeGateway
+    {
+        $this->stripe = new FakeStripeGateway;
+        $this->app->instance(StripeGateway::class, $this->stripe);
+
+        return $this->stripe;
+    }
+
+    protected function learningStudent(): User
+    {
+        return User::factory()->student()->inProgress()->create();
+    }
+
+    protected function publishedPack(int $count = 5, int $price = 12000, string $name = '5 回パック'): MeetingPack
+    {
+        return MeetingPack::factory()->published()->withCount($count)->withPrice($price)->create(['name' => $name]);
+    }
+
+    protected function remaining(User $user): int
+    {
+        return app(MeetingQuotaService::class)->remaining($user->refresh());
+    }
+
+    /**
+     * Stripe と同じ形式で署名した通知(Webhook)を送る。
+     *
+     * @param array<string, mixed> $event
+     */
+    protected function postStripeWebhook(array $event, ?string $secret = 'whsec_test_secret', ?int $timestamp = null): TestResponse
+    {
+        $payload = json_encode($event, JSON_THROW_ON_ERROR);
+        $timestamp ??= time();
+        $signature = hash_hmac('sha256', "{$timestamp}.{$payload}", (string) $secret);
+
+        return $this->call('POST', route('webhooks.stripe'), [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_STRIPE_SIGNATURE' => "t={$timestamp},v1={$signature}",
+        ], $payload);
+    }
+
+    /**
+     * Checkout Session のイベントを組み立てる。既定は Payment どおりの「支払い済み」。
+     *
+     * @param array<string, mixed> $overrides data.object を上書きする値
+     *
+     * @return array<string, mixed>
+     */
+    protected function checkoutSessionEvent(Payment $payment, string $type = 'checkout.session.completed', array $overrides = [], ?string $eventId = null): array
+    {
+        return [
+            'id' => $eventId ?? 'evt_test_'.bin2hex(random_bytes(8)),
+            'object' => 'event',
+            'type' => $type,
+            'created' => time(),
+            'data' => [
+                'object' => $overrides + [
+                    'id' => $payment->stripe_checkout_session_id,
+                    'object' => 'checkout.session',
+                    'status' => 'complete',
+                    'payment_status' => 'paid',
+                    'amount_total' => $payment->amount,
+                    'currency' => 'jpy',
+                    'client_reference_id' => $payment->id,
+                    'payment_intent' => 'pi_test_123',
+                    'metadata' => ['payment_id' => $payment->id],
+                ],
+            ],
+        ];
+    }
+}
