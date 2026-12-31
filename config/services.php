@@ -50,7 +50,7 @@ return [
 
     /*
     | 追加面談購入(S-A-03)。決済画面は Stripe Checkout に任せ、決済結果は Webhook で受け取る。
-    | driver: stripe = 実際の Stripe API / fake = Stripe に接続せず、決済画面を飛ばして完了扱いにするローカル確認・テスト用の実装
+    | driver: stripe = 実際の Stripe API / fake = Stripe に接続せず、決済画面を飛ばして完了画面へ進むローカル確認・テスト用の実装
     */
     'stripe' => [
         'driver' => env('STRIPE_DRIVER', 'stripe'),

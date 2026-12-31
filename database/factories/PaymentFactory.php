@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Enums\PaymentStatus;
+use App\Enums\PaymentType;
 use App\Models\MeetingPack;
 use App\Models\Payment;
 use App\Models\User;
@@ -23,6 +24,7 @@ class PaymentFactory extends Factory
         return [
             'user_id' => User::factory()->student()->inProgress(),
             'meeting_pack_id' => MeetingPack::factory()->published(),
+            'type' => PaymentType::ExtraMeetingQuota->value,
             'meeting_pack_name' => fn (array $attributes) => MeetingPack::query()->find($attributes['meeting_pack_id'])?->name ?? '5 回パック',
             'amount' => fn (array $attributes) => MeetingPack::query()->find($attributes['meeting_pack_id'])?->price ?? 12000,
             'quantity' => fn (array $attributes) => MeetingPack::query()->find($attributes['meeting_pack_id'])?->meeting_count ?? 5,

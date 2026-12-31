@@ -4,24 +4,25 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Http\MeetingQuota;
 
-use App\Enums\MeetingQuotaTransactionType;
 use App\Enums\PaymentStatus;
+use App\Enums\PaymentType;
 use App\Models\MeetingPack;
 use App\Models\MeetingQuotaTransaction;
 use App\Models\Payment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\StripeTestHelpers;
 use Tests\TestCase;
 
 /**
  * 追加面談の購入動線(購入画面 → 決済画面 → 完了画面)を検証する。
  *
- * - 学習中の受講生だけが使える(コーチ・管理者・招待中 / 卒業 / 退会の受講生は 403、未ログインはログイン画面へ)
+ * - 学習中の受講生だけが使える(コーチ・管理者は 403、学習中でない受講生は 403 で画面では直前へ戻す、未ログインはログイン画面へ)
  * - 購入画面には公開中の面談パックだけが並ぶ
  * - 公開中でない面談パックは ID を直接送っても買えない
  * - 決済画面へ進むと決済待ちの購入記録(金額・回数の控えつき)ができ、残数はまだ増えない
- * - 完了画面で Stripe に決済状態を確かめ、支払い済みなら残数を 1 回だけ加算する
+ * - 完了画面は表示だけで、残数は変えない(加算は通知の受信時だけ)
  */
 class MeetingQuotaCheckoutTest extends TestCase
 {
@@ -34,40 +35,76 @@ class MeetingQuotaCheckoutTest extends TestCase
         $this->useFakeStripe();
     }
 
-    /**
-     * @return array<string, array{0: string}>
-     */
-    public static function deniedUsers(): array
+    public function test_coach_and_admin_cannot_purchase(): void
     {
-        return [
-            'coach' => ['coach'],
-            'admin' => ['admin'],
-            'invited student' => ['invited'],
-            'graduated student' => ['graduated'],
-            'withdrawn student' => ['withdrawn'],
-        ];
-    }
-
-    /**
-     * @dataProvider deniedUsers
-     */
-    public function test_only_learning_students_can_purchase(string $kind): void
-    {
-        $user = match ($kind) {
-            'coach' => User::factory()->coach()->inProgress()->create(),
-            'admin' => User::factory()->admin()->inProgress()->create(),
-            'invited' => User::factory()->student()->invited()->create(),
-            'graduated' => User::factory()->student()->graduated()->create(),
-            'withdrawn' => User::factory()->student()->withdrawn()->create(),
-        };
         $pack = $this->publishedPack();
 
-        $this->actingAs($user)->get(route('meeting-quota.checkout.select'))->assertForbidden();
-        $this->actingAs($user)->post(route('meeting-quota.checkout.create'), ['meeting_pack_id' => $pack->id])->assertForbidden();
-        $this->actingAs($user)->get(route('meeting-quota.success', ['session_id' => 'cs_x']))->assertForbidden();
+        foreach ([User::factory()->coach()->inProgress()->create(), User::factory()->admin()->inProgress()->create()] as $user) {
+            $this->actingAs($user)->get(route('meeting-quota.checkout.select'))->assertForbidden();
+            $this->actingAs($user)->post(route('meeting-quota.checkout.create'), ['meeting_pack_id' => $pack->id])->assertForbidden();
+            $this->actingAs($user)->get(route('meeting-quota.success', ['session_id' => 'cs_x']))->assertForbidden();
+        }
 
         $this->assertSame(0, Payment::query()->count());
         $this->assertSame([], $this->stripe->created);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function notLearningStatuses(): array
+    {
+        return [
+            'invited' => ['invited'],
+            'graduated' => ['graduated'],
+            'withdrawn' => ['withdrawn'],
+        ];
+    }
+
+    #[DataProvider('notLearningStatuses')]
+    public function test_not_learning_student_is_returned_to_previous_page_with_reason(string $status): void
+    {
+        $student = User::factory()->student()->{$status}()->create();
+        $pack = $this->publishedPack();
+        $message = '追加面談を購入できるのは、学習中の受講生のみです。';
+
+        // 画面: 直前の画面へ戻して Flash で理由を出す
+        $this->actingAs($student)
+            ->from(route('enrollments.index'))
+            ->get(route('meeting-quota.checkout.select'))
+            ->assertRedirect(route('enrollments.index'))
+            ->assertSessionHas('error', $message);
+
+        // 直前が購入画面のときは、無限にリダイレクトしないようダッシュボードへ戻す
+        $this->actingAs($student)
+            ->from(route('meeting-quota.checkout.select'))
+            ->post(route('meeting-quota.checkout.create'), ['meeting_pack_id' => $pack->id])
+            ->assertRedirect(route('dashboard.index'))
+            ->assertSessionHas('error', $message);
+
+        // JSON: 403
+        $this->actingAs($student)->getJson(route('meeting-quota.checkout.select'))->assertForbidden()->assertJson(['message' => $message]);
+        $this->actingAs($student)
+            ->postJson(route('meeting-quota.checkout.create'), ['meeting_pack_id' => $pack->id])
+            ->assertForbidden()
+            ->assertJson(['message' => $message]);
+
+        $this->actingAs($student)->get(route('meeting-quota.success', ['session_id' => 'cs_x']))->assertForbidden();
+
+        $this->assertSame(0, Payment::query()->count());
+        $this->assertSame([], $this->stripe->created);
+    }
+
+    public function test_graduated_student_sees_reason_on_dashboard(): void
+    {
+        $student = User::factory()->student()->graduated()->create();
+
+        $this->actingAs($student)
+            ->from(route('dashboard.index'))
+            ->followingRedirects()
+            ->get(route('meeting-quota.checkout.select'))
+            ->assertOk()
+            ->assertSee('追加面談を購入できるのは、学習中の受講生のみです。');
     }
 
     public function test_guest_is_redirected_to_login(): void
@@ -120,7 +157,9 @@ class MeetingQuotaCheckoutTest extends TestCase
 
         $this->assertSame($student->id, $payment->user_id);
         $this->assertSame($pack->id, $payment->meeting_pack_id);
+        $this->assertSame(PaymentType::ExtraMeetingQuota, $payment->type);
         $this->assertSame('5 回パック', $payment->meeting_pack_name);
+        $this->assertNull($payment->stripe_payment_intent_id);
         $this->assertSame(12000, $payment->amount);
         $this->assertSame(5, $payment->quantity);
         $this->assertSame('jpy', $payment->currency);
@@ -132,7 +171,7 @@ class MeetingQuotaCheckoutTest extends TestCase
         $this->assertSame(12000, $created['amount']);
         $this->assertSame($student->email, $created['customerEmail']);
         $this->assertSame(route('meeting-quota.success').'?session_id={CHECKOUT_SESSION_ID}', $created['successUrl']);
-        $this->assertSame(route('meeting-quota.checkout.select'), $created['cancelUrl']);
+        $this->assertSame(route('dashboard.index'), $created['cancelUrl']);
         $this->assertGreaterThanOrEqual(now()->addMinutes(29)->getTimestamp(), $created['expiresAt']);
 
         // 決済が終わるまで残数は変わらない
@@ -149,12 +188,11 @@ class MeetingQuotaCheckoutTest extends TestCase
             'archived' => ['archived'],
             'missing' => ['missing'],
             'empty' => ['empty'],
+            'not ulid' => ['not-ulid'],
         ];
     }
 
-    /**
-     * @dataProvider unpurchasablePacks
-     */
+    #[DataProvider('unpurchasablePacks')]
     public function test_unpublished_pack_cannot_be_purchased_even_by_direct_request(string $kind): void
     {
         $student = $this->learningStudent();
@@ -163,13 +201,23 @@ class MeetingQuotaCheckoutTest extends TestCase
             'archived' => MeetingPack::factory()->archived()->create()->id,
             'missing' => '01JZZZZZZZZZZZZZZZZZZZZZZZ',
             'empty' => '',
+            'not-ulid' => 'abc',
         };
 
         $this->actingAs($student)
             ->from(route('meeting-quota.checkout.select'))
             ->post(route('meeting-quota.checkout.create'), ['meeting_pack_id' => $id])
             ->assertRedirect(route('meeting-quota.checkout.select'))
-            ->assertSessionHas('error', $kind === 'empty' ? '面談パックを選択してください。' : '選択された面談パックは現在購入できません。');
+            ->assertSessionHas('error', match ($kind) {
+                'empty' => '面談パックを選択してください。',
+                'not-ulid' => '面談パック は有効な ULID 形式で指定してください。',
+                default => '選択された面談パックは現在購入できません。',
+            });
+
+        $this->actingAs($student)
+            ->postJson(route('meeting-quota.checkout.create'), ['meeting_pack_id' => $id])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('meeting_pack_id');
 
         $this->assertSame(0, Payment::query()->count());
         $this->assertSame([], $this->stripe->created);
@@ -188,105 +236,48 @@ class MeetingQuotaCheckoutTest extends TestCase
         $this->assertSame(0, Payment::query()->count());
     }
 
-    public function test_success_page_confirms_payment_and_adds_quota_once(): void
+    public function test_success_page_only_displays_and_does_not_add_quota(): void
     {
         $student = $this->learningStudent();
-        $pack = $this->publishedPack(5, 12000, '5 回パック');
-        $payment = Payment::factory()->forPack($pack)->pending()->create(['user_id' => $student->id]);
+        $payment = Payment::factory()->forPack($this->publishedPack(5, 12000, '5 回パック'))->pending()->create(['user_id' => $student->id]);
         $before = $this->remaining($student);
 
         $this->actingAs($student)
             ->get(route('meeting-quota.success', ['session_id' => $payment->stripe_checkout_session_id]))
             ->assertOk()
-            ->assertSee('お支払いが完了しました')
+            ->assertSee('決済が確定次第、残面談回数へ自動的に加算されます。')
             ->assertSee('5 回パック')
             ->assertSee('¥12,000')
-            ->assertSee('完了');
+            ->assertSee('決済待ち');
 
-        $payment->refresh();
-        $this->assertSame(PaymentStatus::Succeeded, $payment->status);
-        $this->assertNotNull($payment->paid_at);
-        $this->assertSame($before + 5, $this->remaining($student));
-
-        $tx = MeetingQuotaTransaction::query()->sole();
-        $this->assertSame(MeetingQuotaTransactionType::Purchased, $tx->type);
-        $this->assertSame(5, $tx->amount);
-        $this->assertSame($payment->id, $tx->related_payment_id);
-
-        // 再読み込みしても二重に加算しない(Stripe にも問い合わせない)
-        $this->actingAs($student)
-            ->get(route('meeting-quota.success', ['session_id' => $payment->stripe_checkout_session_id]))
-            ->assertOk();
-        $this->assertSame($before + 5, $this->remaining($student));
-        $this->assertSame(1, MeetingQuotaTransaction::query()->count());
-        $this->assertCount(1, $this->stripe->retrieved);
+        $this->assertSame(PaymentStatus::Pending, $payment->refresh()->status);
+        $this->assertSame($before, $this->remaining($student));
+        $this->assertSame(0, MeetingQuotaTransaction::query()->count());
     }
 
-    public function test_full_purchase_flow_is_reflected_on_meeting_screens(): void
+    public function test_full_purchase_flow_is_reflected_after_webhook(): void
     {
         $student = $this->learningStudent();
         $pack = $this->publishedPack(1, 3000, '1 回パック');
         $before = $this->remaining($student);
 
-        $redirect = $this->actingAs($student)
+        $successUrl = $this->actingAs($student)
             ->post(route('meeting-quota.checkout.create'), ['meeting_pack_id' => $pack->id])
             ->headers->get('Location');
 
-        $this->actingAs($student)->get($redirect)->assertOk();
+        $this->actingAs($student)->get($successUrl)->assertOk()->assertSee('決済待ち');
+        $this->assertSame($before, $this->remaining($student));
 
+        $this->postStripeWebhook($this->checkoutSessionEvent(Payment::query()->sole()))->assertOk();
+
+        $this->actingAs($student)->get($successUrl)->assertOk()->assertSee('完了')->assertDontSee('決済待ち');
         $this->assertSame($before + 1, $this->remaining($student));
         $this->actingAs($student)
             ->get(route('meeting-quota.history'))
             ->assertOk()
-            ->assertSee('残面談回数')
             ->assertSee(($before + 1).' 回')
             ->assertSee('1 回パック')
             ->assertSee('+1 回');
-    }
-
-    public function test_success_page_keeps_payment_pending_when_not_paid_yet(): void
-    {
-        $student = $this->learningStudent();
-        $payment = Payment::factory()->forPack($this->publishedPack())->pending()->create(['user_id' => $student->id]);
-        $this->stripe->sessionOverrides[$payment->stripe_checkout_session_id] = ['status' => 'open', 'payment_status' => 'unpaid'];
-        $before = $this->remaining($student);
-
-        $this->actingAs($student)
-            ->get(route('meeting-quota.success', ['session_id' => $payment->stripe_checkout_session_id]))
-            ->assertOk()
-            ->assertSee('決済待ち');
-
-        $this->assertSame(PaymentStatus::Pending, $payment->refresh()->status);
-        $this->assertSame($before, $this->remaining($student));
-    }
-
-    public function test_success_page_still_renders_when_stripe_is_unreachable(): void
-    {
-        $student = $this->learningStudent();
-        $payment = Payment::factory()->forPack($this->publishedPack())->pending()->create(['user_id' => $student->id]);
-        $this->stripe->failRetrieve = true;
-
-        $this->actingAs($student)
-            ->get(route('meeting-quota.success', ['session_id' => $payment->stripe_checkout_session_id]))
-            ->assertOk()
-            ->assertSee('決済待ち');
-
-        $this->assertSame(PaymentStatus::Pending, $payment->refresh()->status);
-    }
-
-    public function test_success_page_does_not_add_quota_when_amount_differs(): void
-    {
-        $student = $this->learningStudent();
-        $payment = Payment::factory()->forPack($this->publishedPack(5, 12000))->pending()->create(['user_id' => $student->id]);
-        $this->stripe->sessionOverrides[$payment->stripe_checkout_session_id] = ['amount_total' => 100];
-        $before = $this->remaining($student);
-
-        $this->actingAs($student)
-            ->get(route('meeting-quota.success', ['session_id' => $payment->stripe_checkout_session_id]))
-            ->assertOk();
-
-        $this->assertSame(PaymentStatus::Pending, $payment->refresh()->status);
-        $this->assertSame($before, $this->remaining($student));
     }
 
     public function test_success_page_ignores_other_students_payment(): void
@@ -303,7 +294,6 @@ class MeetingQuotaCheckoutTest extends TestCase
 
         $this->assertSame(PaymentStatus::Pending, $payment->refresh()->status);
         $this->assertSame($before, $this->remaining($owner));
-        $this->assertSame([], $this->stripe->retrieved);
     }
 
     public function test_success_page_without_session_id_shows_generic_message(): void

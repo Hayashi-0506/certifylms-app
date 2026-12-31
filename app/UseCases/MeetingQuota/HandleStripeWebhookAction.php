@@ -5,32 +5,24 @@ declare(strict_types=1);
 namespace App\UseCases\MeetingQuota;
 
 use App\Models\Payment;
-use App\Models\StripeWebhookEvent;
 use App\Services\Stripe\StripeCheckoutSession;
-use Illuminate\Database\UniqueConstraintViolationException;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * 署名検証済みの Stripe イベントを処理するユースケース。
+ * 署名検証済みの Stripe イベントを処理するユースケース。受け付けるイベントは次の 3 つ。
  *
  * | イベント | 処理 |
  * |---|---|
  * | checkout.session.completed(支払い済み) | 購入を完了にして残面談回数を加算 |
- * | checkout.session.async_payment_succeeded | 同上 |
- * | checkout.session.expired | 購入を失敗にする(残数は変えない) |
- * | checkout.session.async_payment_failed | 同上 |
- * | 上記以外 / 本アプリが作っていない Checkout Session | 何もしない(受信は記録する) |
+ * | checkout.session.expired | 決済待ちの購入を失敗にする(残数は変えない) |
+ * | payment_intent.payment_failed | 同上 |
+ * | 上記以外 / 本アプリが作っていない決済 | 何もしない |
  *
- * 同じイベントの再送は stripe_webhook_events の一意制約で 2 回目以降を読み飛ばす。
- * 加算そのものも CompletePaymentAction が Payment の状態で 1 回に限るので、別イベントで同じ決済が届いても二重加算しない。
- * 処理中に例外が出たときはイベントを記録せずに投げ直し、Stripe の再送で処理し直せるようにする。
+ * 同じイベントの再送や順序の入れ替わりは、購入の状態で吸収する(完了は 1 回だけ、失敗にするのは決済待ちのときだけ)。
  */
 final class HandleStripeWebhookAction
 {
     public const PROCESSED = 'processed';
-
-    public const DUPLICATE = 'duplicate';
 
     public const IGNORED = 'ignored';
 
@@ -42,61 +34,38 @@ final class HandleStripeWebhookAction
     /**
      * @param array{id: string, type: string, object: array<string, mixed>} $event
      *
-     * @return self::PROCESSED|self::DUPLICATE|self::IGNORED
+     * @return self::PROCESSED|self::IGNORED
      */
     public function __invoke(array $event): string
     {
-        try {
-            return DB::transaction(function () use ($event): string {
-                if (StripeWebhookEvent::query()->where('stripe_event_id', $event['id'])->exists()) {
-                    return self::DUPLICATE;
-                }
+        $changed = match ($event['type']) {
+            'checkout.session.completed' => ($this->completePayment)(StripeCheckoutSession::fromArray($event['object'])),
+            'checkout.session.expired' => $this->fail($event, 'stripe_checkout_session_id', $event['object']['id'] ?? null),
+            // PaymentIntent のイベントには Checkout Session の ID がないので、決済画面を作るときに渡した購入記録の ID で探す
+            'payment_intent.payment_failed' => $this->fail($event, 'id', $event['object']['metadata']['payment_id'] ?? null),
+            default => false,
+        };
 
-                $outcome = $this->dispatch($event);
-
-                StripeWebhookEvent::create([
-                    'stripe_event_id' => $event['id'],
-                    'type' => $event['type'],
-                    'processed_at' => now(),
-                ]);
-
-                return $outcome;
-            });
-        } catch (UniqueConstraintViolationException) {
-            // 同じイベントがほぼ同時に 2 通届き、もう一方が先に記録した
-            return self::DUPLICATE;
-        }
+        return $changed ? self::PROCESSED : self::IGNORED;
     }
 
     /**
      * @param array{id: string, type: string, object: array<string, mixed>} $event
      */
-    private function dispatch(array $event): string
+    private function fail(array $event, string $column, mixed $value): bool
     {
-        $type = $event['type'];
+        $payment = is_string($value) ? Payment::query()->where($column, $value)->first() : null;
 
-        if (! str_starts_with($type, 'checkout.session.')) {
-            return self::IGNORED;
-        }
-
-        $session = StripeCheckoutSession::fromArray($event['object']);
-
-        if (! Payment::query()->where('stripe_checkout_session_id', $session->id)->exists()) {
-            Log::channel('stripe')->warning('本アプリの購入記録にない Checkout Session の通知を受け取りました。', [
+        if ($payment === null) {
+            Log::channel('stripe')->warning('本アプリの購入記録にない決済の通知を受け取りました。', [
                 'event_id' => $event['id'],
-                'type' => $type,
-                'session_id' => $session->id,
+                'type' => $event['type'],
+                'object_id' => $event['object']['id'] ?? null,
             ]);
 
-            return self::IGNORED;
+            return false;
         }
 
-        return match ($type) {
-            'checkout.session.completed',
-            'checkout.session.async_payment_succeeded' => ($this->completePayment)($session) ? self::PROCESSED : self::IGNORED,
-            'checkout.session.expired',
-            'checkout.session.async_payment_failed' => ($this->failPayment)($session->id) ? self::PROCESSED : self::IGNORED,
-            default => self::IGNORED,
-        };
+        return ($this->failPayment)($payment);
     }
 }

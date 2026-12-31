@@ -82,7 +82,32 @@ trait StripeTestHelpers
                     'amount_total' => $payment->amount,
                     'currency' => 'jpy',
                     'client_reference_id' => $payment->id,
-                    'payment_intent' => 'pi_test_123',
+                    'payment_intent' => 'pi_test_'.$payment->id,
+                    'metadata' => ['payment_id' => $payment->id],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * カードの拒否(payment_intent.payment_failed)のイベントを組み立てる。Checkout Session の ID は含まれない。
+     *
+     * @return array<string, mixed>
+     */
+    protected function paymentFailedEvent(Payment $payment): array
+    {
+        return [
+            'id' => 'evt_test_'.bin2hex(random_bytes(8)),
+            'object' => 'event',
+            'type' => 'payment_intent.payment_failed',
+            'created' => time(),
+            'data' => [
+                'object' => [
+                    'id' => 'pi_test_'.$payment->id,
+                    'object' => 'payment_intent',
+                    'status' => 'requires_payment_method',
+                    'amount' => $payment->amount,
+                    'currency' => 'jpy',
                     'metadata' => ['payment_id' => $payment->id],
                 ],
             ],

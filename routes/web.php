@@ -641,15 +641,20 @@ Route::middleware(['auth', 'role:student', 'active-learning'])->prefix('meeting-
     Route::get('history', [MeetingQuotaHistoryController::class, 'index'])->name('history');
 
     // 追加面談の購入(S-A-03): 購入画面 → Stripe の決済画面 → 完了画面
-    Route::get('checkout', [MeetingQuotaCheckoutController::class, 'select'])->name('checkout.select');
-    Route::post('checkout', [MeetingQuotaCheckoutController::class, 'create'])->name('checkout.create');
+    // 学習中でない受講生は 403 のエラー画面ではなく、直前の画面へ戻して理由を出す。そのため active-learning を外し、
+    // purchase-meeting-quota Gate で判定する(UserNotInProgressException)
+    Route::withoutMiddleware('active-learning')->group(function () {
+        Route::get('checkout', [MeetingQuotaCheckoutController::class, 'select'])->name('checkout.select');
+        Route::post('checkout', [MeetingQuotaCheckoutController::class, 'create'])->name('checkout.create');
+    });
     Route::get('success', [MeetingQuotaCheckoutController::class, 'success'])->name('success');
 });
 
 // ============================================================
-// Stripe からの決済結果の通知(Webhook)。認証なし・CSRF 対象外で、署名検証だけが正当性の担保(S-A-03)
+// Stripe からの決済結果の通知(Webhook)。認証なし・CSRF 対象外で、署名検証(stripe.signature)だけが正当性の担保(S-A-03)
 // ============================================================
 Route::post('webhooks/stripe', StripeWebhookController::class)
+    ->middleware('stripe.signature')
     ->withoutMiddleware([VerifyCsrfToken::class])
     ->name('webhooks.stripe');
 
