@@ -83,7 +83,7 @@ class MarkAsReadTest extends TestCase
             ->assertNotFound();
     }
 
-    public function test_guest_and_admin_cannot_read(): void
+    public function test_guest_and_admin_cannot_read_others_notification(): void
     {
         $student = User::factory()->student()->inProgress()->create();
         $notification = $this->makeNotification($student);
@@ -128,11 +128,12 @@ class MarkAsReadTest extends TestCase
             ->assertExactJson(['meta' => ['marked_count' => 0, 'unread_count' => 0]]);
     }
 
-    public function test_read_all_requires_student_or_coach(): void
+    public function test_read_all_requires_login_and_admin_has_nothing_to_read(): void
     {
         $this->postJson(route('api.v1.notifications.readAll'))->assertUnauthorized();
         $this->actingAs(User::factory()->admin()->create())
             ->postJson(route('api.v1.notifications.readAll'))
-            ->assertForbidden();
+            ->assertOk()
+            ->assertExactJson(['meta' => ['marked_count' => 0, 'unread_count' => 0]]);
     }
 }

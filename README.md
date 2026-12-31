@@ -122,13 +122,13 @@ http://localhost:8000 にアクセスし、下記の[ログインアカウント
 
 ### 通知ポップオーバー（通知 JSON API）
 
-受講生とコーチは、TopBar のベルを押すとその場で最新の通知（20 件）をポップオーバーで確認できます。行を押すと既読になって該当画面へ移動し、「全件既読」で未読をまとめて既読にできます。すべての通知は「すべての通知を見る」から一覧ページ（`/notifications`）で見られます。管理者は対象外で、ベルを押すと従来どおり一覧ページへ移動します。
+受講生とコーチは、TopBar のベルを押すとその場で最新の通知（20 件）をポップオーバーで確認できます。行を押すと既読になって該当画面へ移動し、「全件既読」で未読をまとめて既読にできます。すべての通知は「すべての通知を見る」から一覧ページ（`/notifications`）で見られます。管理者は対象外で、ベルを押すと従来どおり一覧ページへ移動します（API を呼んだ場合は 0 件を返します）。
 
 ポップオーバーは通知 JSON API（`/api/v1/notifications`）を Sanctum の SPA Cookie 認証で呼び出します。ログイン中のセッション Cookie と CSRF トークン（`GET /sanctum/csrf-cookie` で受け取る `XSRF-TOKEN` Cookie を `X-XSRF-TOKEN` ヘッダで返す）の両方がそろったリクエストだけが通ります。
 
 | HTTP | パス | 内容 |
 |---|---|---|
-| GET | `/api/v1/notifications?tab=all\|unread` | 本人宛の通知（新しい順に 20 件）と未読件数 |
+| GET | `/api/v1/notifications?tab=all\|unread` | 本人宛の通知（新しい順。`per_page` で 1〜50 件、省略時 20 件）と未読件数。遷移先のルート名とパラメータ（`link_route` / `link_params`）を含む |
 | POST | `/api/v1/notifications/{notification}/read` | 1 件を既読化し、遷移先と未読件数を返す（他人の通知は 403） |
 | POST | `/api/v1/notifications/read-all` | 本人宛の未読をまとめて既読化 |
 
