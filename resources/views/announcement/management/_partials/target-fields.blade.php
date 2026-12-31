@@ -2,6 +2,7 @@
     お知らせ配信フォームの「配信対象」入力部品（create フォームから @include）。
     構成: 配信対象タイプのラジオ群（各タイプの説明文付き）→ 区切り線 → 対象資格セレクト + 対象受講生セレクト。
     対象を絞る 2 つのセレクトは常時表示で、選んだタイプに対応する欄だけを入力する想定（表示切替の JS は持たない）。
+    選んだタイプに対応しない欄は指定不可のため、入力エラーで戻ったときは未選択に戻す（セレクトは一度選ぶと画面上で未選択に戻せない）。
 --}}
 @php
     use App\Enums\AnnouncementTargetType;
@@ -47,7 +48,7 @@
             name="target_certification_id"
             label="対象資格（配信対象タイプが「資格指定」の場合）"
             :options="$certifications->pluck('name', 'id')->all()"
-            :value="old('target_certification_id')"
+            :value="$selectedType === AnnouncementTargetType::Certification->value ? old('target_certification_id') : null"
             :error="$errors->first('target_certification_id')"
             placeholder="資格を選択してください"
         />
@@ -56,7 +57,7 @@
             name="target_user_id"
             label="対象受講生（配信対象タイプが「ユーザー指定」の場合）"
             :options="$students->mapWithKeys(fn ($u) => [$u->id => $u->name.' ('.$u->email.')'])->all()"
-            :value="old('target_user_id')"
+            :value="$selectedType === AnnouncementTargetType::User->value ? old('target_user_id') : null"
             :error="$errors->first('target_user_id')"
             placeholder="受講生を選択してください"
         />

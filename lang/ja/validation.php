@@ -95,6 +95,7 @@ return [
     'numeric' => ':attribute は数値で指定してください。',
     'password' => 'パスワードが正しくありません。',
     'present' => ':attribute フィールドを送信してください。',
+    'prohibited_unless' => ':other が :values 以外の場合、:attribute は指定できません。',
     'regex' => ':attribute の形式が正しくありません。',
     'required' => ':attribute を入力してください。',
     'required_if' => ':other が :value の場合、:attribute を入力してください。',
@@ -122,4 +123,13 @@ return [
     'custom' => [],
 
     'attributes' => [],
+
+    // required_if などのメッセージに出す、入力値の表示名
+    'values' => [
+        'target_type' => [
+            'all_students' => '全受講生',
+            'certification' => '資格指定',
+            'user' => 'ユーザー指定',
+        ],
+    ],
 ];

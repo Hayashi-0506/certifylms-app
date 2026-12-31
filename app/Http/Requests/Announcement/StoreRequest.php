@@ -22,7 +22,7 @@ use Illuminate\Validation\Rule;
  * - target_certification_id: 「資格指定」のときのみ必須。下書き以外の資格(配信フォームの選択肢と同じ範囲)
  * - target_user_id: 「ユーザー指定」のときのみ必須。受講中の受講生(配信フォームの選択肢と同じ範囲)
  *
- * 選んだタイプに対応しない欄は exclude_unless で検証・validated() の両方から外し、送られても保存しない。
+ * 選んだタイプに対応しない欄は指定不可(prohibited_unless)。値が送られたら入力エラーにして配信しない(未選択・空は可)。
  */
 class StoreRequest extends FormRequest
 {
@@ -41,15 +41,17 @@ class StoreRequest extends FormRequest
             'body' => ['required', 'string', 'max:5000'],
             'target_type' => ['required', Rule::enum(AnnouncementTargetType::class)],
             'target_certification_id' => [
-                'exclude_unless:target_type,'.AnnouncementTargetType::Certification->value,
-                'required',
+                'required_if:target_type,'.AnnouncementTargetType::Certification->value,
+                'prohibited_unless:target_type,'.AnnouncementTargetType::Certification->value,
+                'nullable',
                 'ulid',
                 Rule::exists('certifications', 'id')
                     ->whereNot('status', CertificationStatus::Draft->value),
             ],
             'target_user_id' => [
-                'exclude_unless:target_type,'.AnnouncementTargetType::User->value,
-                'required',
+                'required_if:target_type,'.AnnouncementTargetType::User->value,
+                'prohibited_unless:target_type,'.AnnouncementTargetType::User->value,
+                'nullable',
                 'ulid',
                 Rule::exists('users', 'id')
                     ->where('role', UserRole::Student->value)

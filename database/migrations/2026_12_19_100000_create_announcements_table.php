@@ -30,6 +30,7 @@ return new class extends Migration
                 ->nullable()
                 ->constrained('users')
                 ->nullOnDelete();
+            // 対象が 0 人の配信も 0 件の履歴として残す(誤操作の証跡)
             $table->unsignedInteger('dispatched_count')->default(0);
             $table->timestamp('dispatched_at');
             // 配信した管理者(監査用。配信履歴が残る限りユーザーの物理削除を禁止する)
@@ -38,8 +39,8 @@ return new class extends Migration
                 ->restrictOnDelete();
             $table->timestamps();
 
-            // 配信履歴一覧: 配信日時の新しい順
-            $table->index('dispatched_at');
+            // 配信対象タイプ別に、配信日時順で履歴を引くための複合インデックス
+            $table->index(['target_type', 'dispatched_at']);
         });
     }
 
