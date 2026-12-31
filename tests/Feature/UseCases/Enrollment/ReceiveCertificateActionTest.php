@@ -14,6 +14,7 @@ use App\Models\MockExamSession;
 use App\Models\User;
 use App\UseCases\Enrollment\ReceiveCertificateAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -57,6 +58,35 @@ class ReceiveCertificateActionTest extends TestCase
             'changed_by_user_id' => $student->id,
             'changed_reason' => '受講生による修了証受領',
         ]);
+    }
+
+    public function test_deletes_stored_pdf_when_commit_fails(): void
+    {
+        $student = User::factory()->student()->inProgress()->create();
+        $certification = Certification::factory()->published()->create();
+        $enrollment = Enrollment::factory()->for($student)->for($certification)->learning()->create();
+        $exam = MockExam::factory()->for($certification)->create(['is_published' => true]);
+        MockExamSession::factory()->for($enrollment)->for($exam)->create(['pass' => true]);
+
+        // PDF の保存まで終わった後、いちばん外側のコミットだけを失敗させる
+        DB::partialMock()->shouldReceive('transaction')->andReturnUsing(function (\Closure $callback) {
+            $result = $callback();
+
+            if (Storage::disk('private')->allFiles() !== []) {
+                throw new \RuntimeException('commit error');
+            }
+
+            return $result;
+        });
+
+        try {
+            app(ReceiveCertificateAction::class)($enrollment);
+            $this->fail('コミットの失敗が呼び出し側に伝わっていません。');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('commit error', $e->getMessage());
+        }
+
+        $this->assertSame([], Storage::disk('private')->allFiles());
     }
 
     public function test_throws_when_not_eligible_due_to_unpassed_exam(): void

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\UseCases\Certificate;
 
-use App\Exceptions\Certification\CertificatePdfGenerationException;
+use App\Exceptions\Certification\CertificateGenerationFailedException;
 use App\Models\Certificate;
 use App\Models\Certification;
 use App\Models\Enrollment;
@@ -15,6 +15,7 @@ use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class GeneratePdfActionTest extends TestCase
@@ -80,22 +81,57 @@ class GeneratePdfActionTest extends TestCase
 
         try {
             app(GeneratePdfAction::class)($certificate);
-            $this->fail('CertificatePdfGenerationException が投げられていません。');
-        } catch (CertificatePdfGenerationException $e) {
+            $this->fail('CertificateGenerationFailedException が投げられていません。');
+        } catch (CertificateGenerationFailedException $e) {
             $this->assertSame('修了証 PDF の生成に失敗しました。時間をおいてもう一度お試しください。', $e->getMessage());
         }
 
         Storage::disk(GeneratePdfAction::DISK)->assertMissing('certificates/test.pdf');
     }
 
-    public function test_throws_when_storing_fails(): void
+    /**
+     * @return array<string, array{bool}>
+     */
+    public static function storingFailures(): array
+    {
+        return [
+            'put が false を返す' => [false],
+            'put が例外を投げる' => [true],
+        ];
+    }
+
+    #[DataProvider('storingFailures')]
+    public function test_deletes_partial_file_and_throws_500_when_storing_fails(bool $throws): void
+    {
+        $certificate = $this->createCertificate();
+        $real = Storage::disk(GeneratePdfAction::DISK);
+        $disk = Mockery::mock($real)->makePartial();
+        $disk->shouldReceive('put')->once()->andReturnUsing(function (string $path) use ($real, $throws): bool {
+            $real->put($path, '%PDF-partial');
+
+            return $throws ? throw new \RuntimeException('disk full') : false;
+        });
+        Storage::set(GeneratePdfAction::DISK, $disk);
+
+        try {
+            app(GeneratePdfAction::class)($certificate);
+            $this->fail('CertificateGenerationFailedException が投げられていません。');
+        } catch (CertificateGenerationFailedException $e) {
+            $this->assertSame(500, $e->getStatusCode());
+        }
+
+        $this->assertFalse($real->exists('certificates/test.pdf'));
+    }
+
+    public function test_original_exception_is_thrown_even_when_deleting_partial_file_fails(): void
     {
         $certificate = $this->createCertificate();
         $disk = Mockery::mock(Filesystem::class);
-        $disk->shouldReceive('put')->andReturnFalse();
+        $disk->shouldReceive('put')->once()->andReturnFalse();
+        $disk->shouldReceive('delete')->once()->with('certificates/test.pdf')->andThrow(new \RuntimeException('delete error'));
         Storage::shouldReceive('disk')->with(GeneratePdfAction::DISK)->andReturn($disk);
 
-        $this->expectException(CertificatePdfGenerationException::class);
+        $this->expectException(CertificateGenerationFailedException::class);
 
         app(GeneratePdfAction::class)($certificate);
     }

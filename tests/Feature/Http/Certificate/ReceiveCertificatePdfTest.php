@@ -86,17 +86,35 @@ class ReceiveCertificatePdfTest extends TestCase
 
         $this->actingAs($this->student)
             ->post(route('enrollments.receiveCertificate', $this->enrollment))
-            ->assertRedirect(route('enrollments.show', $this->enrollment))
-            ->assertSessionHas('error', '修了証 PDF の生成に失敗しました。時間をおいてもう一度お試しください。');
+            ->assertStatus(500)
+            ->assertSee('一時的なエラーが発生しました');
 
-        $this->assertDatabaseMissing('certificates', ['enrollment_id' => $this->enrollment->id]);
-        $this->assertSame(EnrollmentStatus::Learning, $this->enrollment->fresh()->status);
-        $this->assertNull($this->enrollment->fresh()->passed_at);
-        $this->assertDatabaseMissing('enrollment_status_logs', [
-            'enrollment_id' => $this->enrollment->id,
-            'to_status' => EnrollmentStatus::Passed->value,
-        ]);
-        $this->assertSame([], Storage::disk(GeneratePdfAction::DISK)->allFiles());
+        $this->assertNothingIssued();
+    }
+
+    public function test_json_request_gets_500_with_message_when_pdf_generation_fails(): void
+    {
+        $renderer = Mockery::mock(CertificatePdfRenderer::class);
+        $renderer->shouldReceive('render')->andThrow(new \RuntimeException('mpdf error'));
+        $this->app->instance(CertificatePdfRenderer::class, $renderer);
+
+        $this->actingAs($this->student)
+            ->postJson(route('enrollments.receiveCertificate', $this->enrollment))
+            ->assertStatus(500)
+            ->assertJson(['message' => '修了証 PDF の生成に失敗しました。時間をおいてもう一度お試しください。']);
+
+        $this->assertNothingIssued();
+    }
+
+    public function test_partial_file_is_deleted_and_db_is_rolled_back_when_storing_fails(): void
+    {
+        $this->makeStoringFailLeavingPartialFile();
+
+        $this->actingAs($this->student)
+            ->post(route('enrollments.receiveCertificate', $this->enrollment))
+            ->assertStatus(500);
+
+        $this->assertNothingIssued();
     }
 
     public function test_student_can_retry_after_pdf_generation_failure(): void
@@ -128,5 +146,36 @@ class ReceiveCertificatePdfTest extends TestCase
 
         $this->assertSame(1, Certificate::query()->where('enrollment_id', $this->enrollment->id)->count());
         $this->assertCount(1, Storage::disk(GeneratePdfAction::DISK)->allFiles());
+    }
+
+    /**
+     * 途中まで書き込んだファイルを残したまま put が失敗するディスクに差し替える。
+     */
+    private function makeStoringFailLeavingPartialFile(): void
+    {
+        $real = Storage::disk(GeneratePdfAction::DISK);
+        $disk = Mockery::mock($real)->makePartial();
+        $disk->shouldReceive('put')->once()->andReturnUsing(function (string $path) use ($real): bool {
+            $real->put($path, '%PDF-partial');
+            $this->assertTrue($real->exists($path));
+
+            return false;
+        });
+        Storage::set(GeneratePdfAction::DISK, $disk);
+    }
+
+    /**
+     * 修了証・受講登録の修了・状態ログ・PDF ファイルのどれも残っていないこと。
+     */
+    private function assertNothingIssued(): void
+    {
+        $this->assertDatabaseMissing('certificates', ['enrollment_id' => $this->enrollment->id]);
+        $this->assertSame(EnrollmentStatus::Learning, $this->enrollment->fresh()->status);
+        $this->assertNull($this->enrollment->fresh()->passed_at);
+        $this->assertDatabaseMissing('enrollment_status_logs', [
+            'enrollment_id' => $this->enrollment->id,
+            'to_status' => EnrollmentStatus::Passed->value,
+        ]);
+        $this->assertSame([], Storage::disk(GeneratePdfAction::DISK)->allFiles());
     }
 }
