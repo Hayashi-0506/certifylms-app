@@ -85,13 +85,13 @@ class StatusTransitionTest extends TestCase
             ->get(route('admin.plans.show', Plan::factory()->published()->create()))
             ->assertSee('アーカイブ')
             ->assertDontSee('公開する')
-            ->assertDontSee('このプランを削除しますか');
+            ->assertSee('このプランを削除しますか');
 
         $this->actingAs($admin)
             ->get(route('admin.plans.show', Plan::factory()->archived()->create()))
             ->assertSee('下書きへ戻す')
             ->assertDontSee('公開する')
-            ->assertDontSee('このプランを削除しますか');
+            ->assertSee('このプランを削除しますか');
     }
 
     public function test_archive_keeps_users_plan_reference(): void

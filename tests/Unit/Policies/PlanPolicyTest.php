@@ -11,7 +11,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * PlanPolicy: 全 ability が管理者のみ、delete は「下書き かつ 未参照」のみ許可されることを検証する。
+ * PlanPolicy: 全 ability が管理者のみ、delete がプランの状態・受講者の紐づきに左右されないことを検証する。
  */
 class PlanPolicyTest extends TestCase
 {
@@ -41,16 +41,16 @@ class PlanPolicyTest extends TestCase
         }
     }
 
-    public function test_delete_requires_unreferenced_draft(): void
+    public function test_delete_does_not_depend_on_status_or_linked_users(): void
     {
         $policy = new PlanPolicy;
         $admin = User::factory()->admin()->create();
-        $referenced = Plan::factory()->draft()->create();
-        User::factory()->student()->inProgress()->withPlan($referenced)->create();
+        $linked = Plan::factory()->draft()->create();
+        User::factory()->student()->inProgress()->withPlan($linked)->create();
 
         $this->assertTrue($policy->delete($admin, Plan::factory()->draft()->create()));
-        $this->assertFalse($policy->delete($admin, Plan::factory()->published()->create()));
-        $this->assertFalse($policy->delete($admin, Plan::factory()->archived()->create()));
-        $this->assertFalse($policy->delete($admin, $referenced));
+        $this->assertTrue($policy->delete($admin, Plan::factory()->published()->create()));
+        $this->assertTrue($policy->delete($admin, Plan::factory()->archived()->create()));
+        $this->assertTrue($policy->delete($admin, $linked));
     }
 }

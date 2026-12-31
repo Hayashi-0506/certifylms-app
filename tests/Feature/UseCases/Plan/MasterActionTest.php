@@ -9,7 +9,6 @@ use App\Exceptions\Plan\PlanInvalidTransitionException;
 use App\Exceptions\Plan\PlanNotDeletableException;
 use App\Models\Plan;
 use App\Models\User;
-use App\Models\UserPlanLog;
 use App\UseCases\Plan\ArchiveAction;
 use App\UseCases\Plan\DestroyAction;
 use App\UseCases\Plan\PublishAction;
@@ -67,24 +66,21 @@ class MasterActionTest extends TestCase
         app(DestroyAction::class)(Plan::factory()->archived()->create());
     }
 
-    public function test_destroy_rejects_referenced_draft(): void
+    public function test_destroy_rejects_draft_with_linked_user(): void
     {
-        $byUser = Plan::factory()->draft()->create();
-        User::factory()->student()->graduated()->withPlan($byUser)->create();
-        $byLog = Plan::factory()->draft()->create();
-        UserPlanLog::factory()->create(['plan_id' => $byLog->id]);
+        $plan = Plan::factory()->draft()->create();
+        User::factory()->student()->graduated()->withPlan($plan)->create();
 
-        foreach ([$byUser, $byLog] as $plan) {
-            try {
-                app(DestroyAction::class)($plan);
-                $this->fail('参照されているプランが削除できてしまいました。');
-            } catch (PlanNotDeletableException) {
-                $this->assertDatabaseHas('plans', ['id' => $plan->id]);
-            }
+        try {
+            app(DestroyAction::class)($plan);
+            $this->fail('受講者が紐づいているプランが削除できてしまいました。');
+        } catch (PlanNotDeletableException $e) {
+            $this->assertSame('このプランは受講者が紐づいているため削除できません。', $e->getMessage());
+            $this->assertDatabaseHas('plans', ['id' => $plan->id]);
         }
     }
 
-    public function test_destroy_deletes_unreferenced_draft(): void
+    public function test_destroy_deletes_draft_without_linked_users(): void
     {
         $plan = Plan::factory()->draft()->create();
 

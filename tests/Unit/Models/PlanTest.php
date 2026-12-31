@@ -13,7 +13,7 @@ use Tests\TestCase;
 
 /**
  * Plan モデルのリレーション・Scope・Cast を検証する Unit テスト。
- * 4 リレーション (createdBy / updatedBy / users / userPlanLogs) + 2 scope (published / ordered) +
+ * 4 リレーション (createdBy / updatedBy / users / userPlanLogs) + 4 scope (published / ordered / publishedFirst / keyword) +
  * 4 cast (status enum / duration_days int / default_meeting_quota int / sort_order int) を網羅する。
  * Plan は status による状態管理を採用するため SoftDelete は不採用。
  */
@@ -116,6 +116,18 @@ class PlanTest extends TestCase
         $this->assertTrue($results->last()->is($third), 'sort_order 昇順で末尾は sort_order=3 のはず');
     }
 
+    public function test_scope_published_first_puts_published_before_other_statuses(): void
+    {
+        $draft = Plan::factory()->draft()->create(['sort_order' => 1]);
+        $archived = Plan::factory()->archived()->create(['sort_order' => 0]);
+        $published = Plan::factory()->published()->create(['sort_order' => 99]);
+
+        $this->assertSame(
+            [$published->id, $archived->id, $draft->id],
+            Plan::query()->publishedFirst()->ordered()->pluck('id')->all(),
+        );
+    }
+
     public function test_status_cast_converts_string_to_enum(): void
     {
         // Arrange
@@ -168,7 +180,7 @@ class PlanTest extends TestCase
         $this->assertSame(3, Plan::query()->keyword(null)->count());
     }
 
-    public function test_is_referenced_detects_users_including_trashed_and_plan_logs(): void
+    public function test_has_linked_users_includes_trashed_users_but_ignores_plan_logs(): void
     {
         $free = Plan::factory()->draft()->create();
         $byTrashedUser = Plan::factory()->draft()->create();
@@ -176,8 +188,8 @@ class PlanTest extends TestCase
         $byLog = Plan::factory()->draft()->create();
         UserPlanLog::factory()->create(['plan_id' => $byLog->id]);
 
-        $this->assertFalse($free->isReferenced());
-        $this->assertTrue($byTrashedUser->isReferenced());
-        $this->assertTrue($byLog->isReferenced());
+        $this->assertFalse($free->hasLinkedUsers());
+        $this->assertTrue($byTrashedUser->hasLinkedUsers());
+        $this->assertFalse($byLog->hasLinkedUsers());
     }
 }

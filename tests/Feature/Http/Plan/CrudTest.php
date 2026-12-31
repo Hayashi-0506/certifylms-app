@@ -121,7 +121,6 @@ class CrudTest extends TestCase
             'default_meeting_quota マイナス' => ['default_meeting_quota', -1],
             'default_meeting_quota 1001' => ['default_meeting_quota', 1001],
             'sort_order マイナス' => ['sort_order', -1],
-            'sort_order 10000' => ['sort_order', 10000],
         ];
     }
 
@@ -147,15 +146,33 @@ class CrudTest extends TestCase
                 'description' => str_repeat('あ', 2000),
                 'duration_days' => 3650,
                 'default_meeting_quota' => 0,
-                'sort_order' => 9999,
+                'sort_order' => 0,
             ]))
             ->assertSessionHasNoErrors();
 
         $this->actingAs($admin)
-            ->post(route('admin.plans.store'), $this->validInput(['duration_days' => 1, 'default_meeting_quota' => 1000, 'sort_order' => 0]))
+            ->post(route('admin.plans.store'), $this->validInput(['duration_days' => 1, 'default_meeting_quota' => 1000]))
             ->assertSessionHasNoErrors();
 
         $this->assertDatabaseCount('plans', 2);
+    }
+
+    public function test_sort_order_has_no_upper_limit_on_store_and_update(): void
+    {
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($admin)
+            ->post(route('admin.plans.store'), $this->validInput(['sort_order' => 10000]))
+            ->assertSessionHasNoErrors();
+
+        $plan = Plan::query()->sole();
+        $this->assertSame(10000, $plan->sort_order);
+
+        $this->actingAs($admin)
+            ->put(route('admin.plans.update', $plan), $this->validInput(['sort_order' => 1000000]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(1000000, $plan->refresh()->sort_order);
     }
 
     public function test_admin_can_update_basic_info_with_put_without_changing_status(): void

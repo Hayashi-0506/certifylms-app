@@ -16,17 +16,34 @@ class IndexTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_admin_can_list_plans_in_sort_order(): void
+    public function test_lists_published_plans_first_then_by_sort_order(): void
     {
         $admin = User::factory()->admin()->create();
-        Plan::factory()->published()->create(['name' => '6 ヶ月プラン', 'sort_order' => 30]);
-        Plan::factory()->published()->create(['name' => '1 ヶ月プラン', 'sort_order' => 10]);
-        Plan::factory()->draft()->create(['name' => '3 ヶ月プラン', 'sort_order' => 20]);
+        Plan::factory()->draft()->create(['name' => '下書き C', 'sort_order' => 3]);
+        Plan::factory()->archived()->create(['name' => 'アーカイブ B', 'sort_order' => 2]);
+        Plan::factory()->draft()->create(['name' => '下書き A', 'sort_order' => 1]);
+        Plan::factory()->published()->create(['name' => '公開中 E', 'sort_order' => 30]);
+        Plan::factory()->published()->create(['name' => '公開中 D', 'sort_order' => 10]);
 
-        $this->actingAs($admin)
+        $response = $this->actingAs($admin)
             ->get(route('admin.plans.index'))
-            ->assertOk()
-            ->assertSeeInOrder(['1 ヶ月プラン', '3 ヶ月プラン', '6 ヶ月プラン']);
+            ->assertOk();
+
+        $this->assertSame(
+            ['公開中 D', '公開中 E', '下書き A', 'アーカイブ B', '下書き C'],
+            $response->viewData('plans')->pluck('name')->all(),
+        );
+    }
+
+    public function test_published_plan_comes_to_first_page_even_with_large_sort_order(): void
+    {
+        $admin = User::factory()->admin()->create();
+        Plan::factory()->draft()->count(20)->create(['sort_order' => 0]);
+        $published = Plan::factory()->published()->create(['sort_order' => 99999]);
+
+        $response = $this->actingAs($admin)->get(route('admin.plans.index'));
+
+        $this->assertTrue($response->viewData('plans')->first()->is($published));
     }
 
     public function test_filters_by_keyword_and_status(): void

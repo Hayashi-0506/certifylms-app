@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Policies;
 
-use App\Enums\PlanStatus;
 use App\Enums\UserRole;
 use App\Models\Plan;
 use App\Models\User;
@@ -12,10 +11,8 @@ use App\Models\User;
 /**
  * 受講プラン マスタ管理画面の認可ポリシー。全操作を管理者のみに許可する。
  *
- * - delete は「下書き かつ 受講者・プラン履歴から参照されていない」場合のみ true。
- *   詳細画面の削除ボタンは状態を見ずに @can('delete') だけで出し分けているため、削除条件を Policy に持たせて
- *   条件を満たさないプランではボタン自体を出さない。DestroyAction でも同じ条件を再検証する(409)。
- * - 状態遷移(publish / archive / unarchive)の開始状態チェックは各 Action が行う(409)。ボタンの出し分けは Blade が状態で行う。
+ * 状態や受講者の紐づきに依存する可否(削除条件 / 状態遷移の開始状態)はドメインルールとして各 Action が判定し、
+ * 409(PlanNotDeletableException / PlanInvalidTransitionException)で返す。
  */
 class PlanPolicy
 {
@@ -41,9 +38,7 @@ class PlanPolicy
 
     public function delete(User $auth, Plan $plan): bool
     {
-        return $this->isAdmin($auth)
-            && $plan->status === PlanStatus::Draft
-            && ! $plan->isReferenced();
+        return $this->isAdmin($auth);
     }
 
     public function publish(User $auth, Plan $plan): bool
