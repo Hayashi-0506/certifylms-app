@@ -6,7 +6,6 @@ namespace App\Services\AiChat;
 
 use App\Enums\AiChatMessageRole;
 use App\Enums\AiChatMessageStatus;
-use App\Enums\ContentStatus;
 use App\Enums\EnrollmentStatus;
 use App\Models\AiChatConversation;
 use App\Models\AiChatMessage;
@@ -16,9 +15,10 @@ use App\Models\Section;
 /**
  * AI 相談で Gemini に渡す入力(システムプロンプト + 直近の会話)を組み立てる。
  *
- * - 文脈の自動付与: 資格(会話の受講登録。無ければ受講生の既定の資格)と、教材から始めた会話なら閲覧中の Section
- *   (Part / Chapter / Section 名と本文の冒頭)をシステムプロンプトの後ろに添える。
- *   資格の決め方は、会話ヘッダの表示(ai-chat/_partials/context-badges.blade.php)と同じ
+ * - 文脈の自動付与: 資格名(会話の受講登録。無ければ受講生の既定の資格)と、教材から始めた会話なら閲覧中の
+ *   Part / Chapter / Section の見出し(番号 + タイトル。番号は title に含まれる)をシステムプロンプトの後ろに添える。
+ *   資格の決め方は、会話ヘッダの表示(ai-chat/_partials/context-badges.blade.php)と同じで、学習中 / 修了のものだけ
+ * - 教材の本文は渡さない(RAG・本文埋め込みは、外部 API の無料枠を圧迫するため見送り)
  * - 直近の会話: 応答に成功したやり取り(質問 + AI 応答の組)だけを、新しい方から history_limit 件まで引き継ぐ。
  *   AI 応答に失敗した質問は引き継がない(同じ内容を送り直したときに二重にならないように)
  */
@@ -85,11 +85,9 @@ final class AiChatPromptBuilder
     {
         $lines = [];
 
-        $certificationName = $this->enrollmentFor($conversation)?->certification?->name;
-        $section = $this->visibleSection($conversation);
-        if ($section !== null) {
-            $certificationName = $section->chapter->part->certification?->name ?? $certificationName;
-        }
+        $enrollment = $this->enrollmentFor($conversation);
+        $certificationName = $enrollment?->certification?->name;
+        $section = $this->sectionFor($conversation, $enrollment);
 
         $lines[] = $certificationName !== null
             ? "- 受講生が目指している資格: {$certificationName}"
@@ -98,35 +96,24 @@ final class AiChatPromptBuilder
         if ($section !== null) {
             $lines[] = '- 受講生がいま読んでいる教材: '
                 .$section->chapter->part->title.' > '.$section->chapter->title.' > '.$section->title;
-            $lines[] = '- この教材の内容を踏まえて回答してください。';
-
-            $limit = max(0, (int) config('ai-chat.section_body_limit', 3000));
-            $body = trim((string) $section->body);
-            if ($limit > 0 && $body !== '') {
-                $excerpt = mb_strlen($body) > $limit ? mb_substr($body, 0, $limit).'…(以下省略)' : $body;
-                $lines[] = "\n### 教材の本文\n\"\"\"\n{$excerpt}\n\"\"\"";
-            }
+            $lines[] = '- 渡しているのは教材の見出しだけです(本文は含みません)。この見出しの学習範囲を踏まえて回答してください。';
         }
 
         return $lines;
     }
 
     /**
-     * 会話の Section が、今も受講生に公開されている(Section / Chapter / Part がすべて公開中)ときだけ返す。
+     * 文脈に添える Section。その教材の資格が学習中 / 修了でなくなっていたら(受講登録の取消・学習中止)添えない。
      */
-    private function visibleSection(AiChatConversation $conversation): ?Section
+    private function sectionFor(AiChatConversation $conversation, ?Enrollment $enrollment): ?Section
     {
         $section = $conversation->section;
-        if ($section === null) {
+        if ($section === null || $enrollment === null) {
             return null;
         }
 
-        $section->loadMissing('chapter.part.certification');
+        $section->loadMissing('chapter.part');
 
-        return $section->status === ContentStatus::Published
-            && $section->chapter?->status === ContentStatus::Published
-            && $section->chapter->part?->status === ContentStatus::Published
-            ? $section
-            : null;
+        return $section->chapter->part->certification_id === $enrollment->certification_id ? $section : null;
     }
 }

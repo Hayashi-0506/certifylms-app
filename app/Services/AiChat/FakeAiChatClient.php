@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\AiChat;
 
 use App\Exceptions\AiChat\AiChatLlmException;
+use App\Exceptions\AiChat\AiChatNotConfiguredException;
 
 /**
  * 外部通信なしでダミー応答を返す実装(AI_CHAT_DRIVER=fake)。
@@ -26,9 +27,11 @@ final class FakeAiChatClient implements AiChatLlmClient
     /** @var list<string> */
     private array $queuedReplies = [];
 
-    public function isConfigured(): bool
+    public function ensureConfigured(): void
     {
-        return $this->configured;
+        if (! $this->configured) {
+            throw new AiChatNotConfiguredException;
+        }
     }
 
     public function model(): string
@@ -38,6 +41,7 @@ final class FakeAiChatClient implements AiChatLlmClient
 
     public function generate(string $systemInstruction, array $contents): AiChatLlmReply
     {
+        $this->ensureConfigured();
         $this->calls[] = ['system' => $systemInstruction, 'contents' => $contents];
 
         if ($this->failure !== null) {

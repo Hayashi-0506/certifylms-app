@@ -11,10 +11,10 @@ use App\Http\Requests\AiChat\StoreConversationRequest;
 use App\Http\Requests\AiChat\UpdateConversationRequest;
 use App\Models\AiChatConversation;
 use App\Models\AiChatMessage;
-use App\Services\AiChat\AiChatLlmClient;
 use App\UseCases\AiChat\DestroyConversationAction;
 use App\UseCases\AiChat\StoreConversationAction;
 use App\UseCases\AiChat\UpdateConversationAction;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -30,7 +30,7 @@ use Illuminate\View\View;
  */
 class AiChatConversationController extends Controller
 {
-    public function index(Request $request, AiChatLlmClient $client): View|RedirectResponse
+    public function index(Request $request): View|RedirectResponse
     {
         $this->authorize('viewAny', AiChatConversation::class);
 
@@ -38,8 +38,6 @@ class AiChatConversationController extends Controller
         if ($latest !== null) {
             return redirect()->route('ai-chat.conversations.show', $latest);
         }
-
-        $this->warnIfNotConfigured($client);
 
         return view('ai-chat.empty-state');
     }
@@ -69,11 +67,16 @@ class AiChatConversationController extends Controller
         return redirect()->route('ai-chat.conversations.show', $result->conversation);
     }
 
-    public function show(Request $request, AiChatConversation $conversation, AiChatLlmClient $client): View|JsonResponse
+    public function show(Request $request, AiChatConversation $conversation): View|JsonResponse
     {
         $this->authorize('view', $conversation);
 
-        $conversation->load(['messages', 'section', 'enrollment.certification']);
+        // 運用観測メタデータは受講生に見せないため、メッセージからは読み込まない(列があると画面に応答時間・トークン数が出る)
+        $conversation->load([
+            'messages' => fn (HasMany $q) => $q->select(AiChatMessage::VISIBLE_COLUMNS),
+            'section',
+            'enrollment.certification',
+        ]);
 
         if ($request->expectsJson()) {
             return response()->json([
@@ -84,8 +87,6 @@ class AiChatConversationController extends Controller
                     ->values(),
             ]);
         }
-
-        $this->warnIfNotConfigured($client);
 
         return view('ai-chat.show', ['conversation' => $conversation]);
     }
@@ -119,15 +120,5 @@ class AiChatConversationController extends Controller
             'id' => $conversation->id,
             'title' => $conversation->title,
         ];
-    }
-
-    /**
-     * API キー未設定の環境では、画面を開いた時点で「利用できない」旨を案内する。
-     */
-    private function warnIfNotConfigured(AiChatLlmClient $client): void
-    {
-        if (! $client->isConfigured()) {
-            session()->now('warning', 'AI の API キーが設定されていないため、AI 相談は現在ご利用いただけません。管理者にお問い合わせください。');
-        }
     }
 }

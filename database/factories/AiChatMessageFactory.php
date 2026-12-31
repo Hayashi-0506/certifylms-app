@@ -51,6 +51,19 @@ class AiChatMessageFactory extends Factory
         ]);
     }
 
+    /**
+     * 運用観測メタデータ(受講生には表示しない)。
+     */
+    public function withMetadata(string $model = 'gemini-2.5-flash-lite'): static
+    {
+        return $this->state(fn () => [
+            'model' => $model,
+            'input_tokens' => 120,
+            'output_tokens' => 345,
+            'response_time_ms' => 1200,
+        ]);
+    }
+
     public function failed(string $errorDetail = 'HTTP 503: The model is overloaded.'): static
     {
         return $this->state(fn () => [

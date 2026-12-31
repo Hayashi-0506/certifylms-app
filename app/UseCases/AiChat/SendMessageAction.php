@@ -7,6 +7,7 @@ namespace App\UseCases\AiChat;
 use App\Enums\AiChatMessageRole;
 use App\Enums\AiChatMessageStatus;
 use App\Exceptions\AiChat\AiChatLlmException;
+use App\Exceptions\AiChat\AiChatNotConfiguredException;
 use App\Exceptions\AiChat\DailyLimitExceededException;
 use App\Models\AiChatConversation;
 use App\Models\AiChatMessage;
@@ -20,19 +21,17 @@ use Illuminate\Support\Facades\Log;
 /**
  * 受講生の質問を保存し、AI(Gemini)の応答をその場で取得して保存する Action(S-A-02)。
  *
+ * 0. API キーが未設定なら、何も保存せずに AiChatNotConfiguredException(500)
  * 1. 1 日の送信回数の上限を確かめ、質問(completed)と AI 応答の枠(pending)を保存してコミットする。
  *    受講生の行を lockForUpdate して数えるため、同じ受講生が同時に送っても上限を超えない
  * 2. Gemini に送る(コミット後なので、AI が失敗しても質問は履歴に残る)
  *    - 成功: 応答を completed で保存
  *    - 失敗: 応答を error にし、error_detail に失敗内容を残す。受講生は同じ内容を送り直して再質問できる
- *    - API キー未設定: Gemini に送らず、「利用できない」案内文を error の応答として保存する
- * 3. 運用観測メタデータ(モデル名 / トークン数 / 応答時間)を ai_chat_message_metrics と ai-chat ログに残す
+ * 3. 運用観測メタデータ(モデル名 / トークン数 / 応答時間)を AI 応答の行と ai-chat ログに残す
  * 4. 最初の応答に成功したら、AI にタイトルを付け直してもらう(受講生が手で直したタイトルは変えない)
  */
 final class SendMessageAction
 {
-    public const NOT_CONFIGURED_MESSAGE = 'AI 相談は現在ご利用いただけません(AI の API キーが設定されていません)。管理者にお問い合わせください。';
-
     public function __construct(
         private readonly AiChatLlmClient $client,
         private readonly AiChatPromptBuilder $prompt,
@@ -40,10 +39,13 @@ final class SendMessageAction
     ) {}
 
     /**
+     * @throws AiChatNotConfiguredException
      * @throws DailyLimitExceededException
      */
     public function __invoke(AiChatConversation $conversation, string $content): SendMessageResult
     {
+        $this->client->ensureConfigured();
+
         [$question, $answer] = DB::transaction(function () use ($conversation, $content) {
             $student = User::query()->whereKey($conversation->user_id)->lockForUpdate()->firstOrFail();
             self::ensureWithinDailyLimit($student);
@@ -63,19 +65,6 @@ final class SendMessageAction
             return [$question, $answer];
         });
 
-        if (! $this->client->isConfigured()) {
-            $answer->update([
-                'content' => self::NOT_CONFIGURED_MESSAGE,
-                'status' => AiChatMessageStatus::Error,
-                'error_detail' => 'API キー未設定',
-            ]);
-            Log::channel('ai-chat')->warning('AI 相談: API キーが未設定のため AI に送りませんでした', [
-                'conversation_id' => $conversation->id,
-            ]);
-
-            return new SendMessageResult($conversation, $question, $answer, notConfigured: true);
-        }
-
         $startedAt = hrtime(true);
         try {
             $reply = $this->client->generate(
@@ -87,12 +76,9 @@ final class SendMessageAction
             $answer->update([
                 'content' => '',
                 'status' => AiChatMessageStatus::Error,
-                'error_detail' => $e->detail(),
-            ]);
-            $answer->metric()->create([
                 'model' => $this->client->model(),
                 'response_time_ms' => $elapsed,
-                'upstream_status' => $e->upstreamStatus,
+                'error_detail' => $e->detail(),
             ]);
             Log::channel('ai-chat')->warning('AI 相談: AI 応答に失敗しました', [
                 'conversation_id' => $conversation->id,
@@ -110,15 +96,11 @@ final class SendMessageAction
         $answer->update([
             'content' => $reply->text,
             'status' => AiChatMessageStatus::Completed,
-            'error_detail' => null,
-        ]);
-        $answer->metric()->create([
             'model' => $reply->model,
             'input_tokens' => $reply->inputTokens,
             'output_tokens' => $reply->outputTokens,
-            'total_tokens' => $reply->totalTokens,
             'response_time_ms' => $elapsed,
-            'finish_reason' => $reply->finishReason,
+            'error_detail' => null,
         ]);
         Log::channel('ai-chat')->info('AI 相談: AI 応答を保存しました', [
             'conversation_id' => $conversation->id,
@@ -126,6 +108,7 @@ final class SendMessageAction
             'model' => $reply->model,
             'input_tokens' => $reply->inputTokens,
             'output_tokens' => $reply->outputTokens,
+            'total_tokens' => $reply->totalTokens,
             'response_time_ms' => $elapsed,
             'finish_reason' => $reply->finishReason,
         ]);
@@ -142,7 +125,7 @@ final class SendMessageAction
      */
     public static function ensureWithinDailyLimit(User $student): void
     {
-        $limit = (int) config('ai-chat.daily_limit', 30);
+        $limit = (int) config('ai-chat.daily_limit', 50);
         $sentToday = AiChatMessage::query()->sentByStudentOn($student, now())->count();
 
         if ($sentToday >= $limit) {

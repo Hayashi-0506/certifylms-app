@@ -8,6 +8,8 @@ use App\Models\AiChatConversation;
 use App\Models\AiChatMessage;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Routing\RouteCollection;
+use Illuminate\Support\Facades\Route;
 use Tests\Support\AiChatTestHelpers;
 use Tests\TestCase;
 
@@ -16,7 +18,7 @@ use Tests\TestCase;
  *
  * - 学習中の受講生だけが使える(コーチ・管理者・招待中 / 卒業 / 退会の受講生は 403、未ログインはログイン画面へ)
  * - 会話はオーナー本人だけが操作できる(他の受講生は 403)
- * - 機能スイッチ OFF: 全ルート 404、ウィジェットとサイドバーの入口も出ない
+ * - 機能スイッチ OFF: ルートが登録されず全ルート 404、ウィジェットとサイドバーの入口も出ない
  * - ウィジェットは学習中の受講生にだけ、AI 相談の画面以外で出る
  */
 class AiChatAccessTest extends TestCase
@@ -43,6 +45,26 @@ class AiChatAccessTest extends TestCase
             ['delete', route('ai-chat.conversations.destroy', $conversation), []],
             ['post', route('ai-chat.conversations.messages.store', $conversation), ['content' => '質問']],
         ];
+    }
+
+    /**
+     * 機能スイッチを OFF にして、AI 相談以外のルートを引き継いだうえで routes/web.php を読み直す
+     * (ルートの登録はアプリの起動時に決まるため、config を変えるだけでは反映されない)。
+     */
+    private function disableAiChat(): void
+    {
+        config(['ai-chat.enabled' => false]);
+
+        $routes = new RouteCollection;
+        foreach (Route::getRoutes()->getRoutes() as $route) {
+            if (! str_starts_with((string) $route->getName(), 'ai-chat.')) {
+                $routes->add($route);
+            }
+        }
+        Route::setRoutes($routes);
+        Route::middleware('web')->group(base_path('routes/web.php'));
+        Route::getRoutes()->refreshNameLookups();
+        Route::getRoutes()->refreshActionLookups();
     }
 
     private function assertConversationUntouched(AiChatConversation $conversation, string $title): void
@@ -113,10 +135,12 @@ class AiChatAccessTest extends TestCase
 
     public function test_all_routes_return_404_when_feature_is_disabled(): void
     {
-        config(['ai-chat.enabled' => false]);
         $conversation = AiChatConversation::factory()->create(['title' => '元のタイトル']);
+        $requests = $this->requests($conversation);
+        $this->disableAiChat();
 
-        foreach ($this->requests($conversation) as [$method, $url, $data]) {
+        $this->assertFalse(Route::has('ai-chat.index'));
+        foreach ($requests as [$method, $url, $data]) {
             $this->actingAs($conversation->user)->json($method, $url, $data)->assertNotFound();
         }
 
@@ -126,17 +150,18 @@ class AiChatAccessTest extends TestCase
     public function test_widget_and_sidebar_entry_follow_feature_switch(): void
     {
         $student = $this->learningStudent();
+        $entry = route('ai-chat.index');
 
         $this->actingAs($student)->get(route('dashboard.index'))
             ->assertOk()
             ->assertSee('data-ai-chat-widget', false)
-            ->assertSee(route('ai-chat.index'), false);
+            ->assertSee($entry, false);
 
-        config(['ai-chat.enabled' => false]);
+        $this->disableAiChat();
         $this->actingAs($student)->get(route('dashboard.index'))
             ->assertOk()
             ->assertDontSee('data-ai-chat-widget', false)
-            ->assertDontSee(route('ai-chat.index'), false);
+            ->assertDontSee($entry, false);
     }
 
     public function test_widget_is_not_shown_to_coaches_or_on_ai_chat_pages(): void

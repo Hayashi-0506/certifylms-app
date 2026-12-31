@@ -16,10 +16,10 @@ use Illuminate\Http\RedirectResponse;
  * AI 相談のメッセージ送信(会話オーナーのみ)。画面の JS(chat-client.js)から JSON で呼ばれる。
  *
  * - 201: AI 応答に成功 → {user_message, assistant_message, conversation}
- *        (API キー未設定のときも 201 で、assistant_message は「利用できない」案内文の error)
  * - 502: AI 応答に失敗 → {message, upstream_status, user_message, assistant_message}。質問と失敗した応答は履歴に残る
  * - 429: その日の送信回数の上限 → 質問は保存しない
  * - 422: 入力エラー
+ * - 500: API キー未設定(ai-chat.configured middleware)→ 質問は保存しない
  */
 class AiChatMessageController extends Controller
 {

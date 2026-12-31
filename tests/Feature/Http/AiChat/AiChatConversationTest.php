@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Tests\Feature\Http\AiChat;
 
 use App\Enums\AiChatMessageStatus;
+use App\Exceptions\AiChat\AiChatNotConfiguredException;
 use App\Models\AiChatConversation;
 use App\Models\AiChatMessage;
 use App\Models\Enrollment;
-use App\Models\Section;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Support\AiChatTestHelpers;
 use Tests\TestCase;
@@ -63,13 +63,12 @@ class AiChatConversationTest extends TestCase
             ->assertSee('全般相談');
     }
 
-    public function test_show_as_json_returns_messages_for_widget_without_metrics(): void
+    public function test_show_as_json_returns_messages_for_widget_without_metadata(): void
     {
         $student = $this->learningStudent();
         $conversation = AiChatConversation::factory()->forStudent($student)->create();
         AiChatMessage::factory()->in($conversation)->fromStudent('質問')->create();
-        $answer = AiChatMessage::factory()->in($conversation)->fromAssistant('回答')->create();
-        $answer->metric()->create(['model' => 'gemini-x', 'output_tokens' => 10, 'response_time_ms' => 1200]);
+        AiChatMessage::factory()->in($conversation)->fromAssistant('回答')->withMetadata('gemini-x')->create();
         AiChatMessage::factory()->in($conversation)->fromStudent('もう一つ')->create();
         AiChatMessage::factory()->in($conversation)->failed('HTTP 429: quota')->create();
         AiChatMessage::factory()->in($conversation)->state(['role' => 'assistant', 'content' => '', 'status' => AiChatMessageStatus::Pending->value])->create();
@@ -190,19 +189,71 @@ class AiChatConversationTest extends TestCase
         $this->assertSame(2, $student->aiChatConversations()->count());
     }
 
-    public function test_section_must_be_visible_to_students(): void
+    public function test_page_does_not_show_response_time_and_tokens(): void
     {
         $student = $this->learningStudent();
-        $section = $this->publishedSection($this->enrollAsDefault($student));
-        $draft = Section::factory()->forChapter($section->chapter)->draft()->create();
-        $section->chapter->part->update(['status' => 'draft']);
+        $conversation = AiChatConversation::factory()->forStudent($student)->create();
+        AiChatMessage::factory()->in($conversation)->fromAssistant('回答')->withMetadata('gemini-x')->create();
 
-        foreach ([$draft->id, $section->id, '01HZZZZZZZZZZZZZZZZZZZZZZZ'] as $id) {
+        $this->actingAs($student)->get(route('ai-chat.conversations.show', $conversation))
+            ->assertOk()
+            ->assertSee('回答')
+            ->assertDontSee('1.2 s')
+            ->assertDontSee('345 tokens')
+            ->assertDontSee('gemini-x');
+    }
+
+    public function test_section_id_must_be_ulid_of_existing_section(): void
+    {
+        $student = $this->learningStudent();
+
+        foreach (['abc', '01HZZZZZZZZZZZZZZZZZZZZZZZ'] as $id) {
             $this->actingAs($student)->postJson(route('ai-chat.conversations.store'), ['section_id' => $id])
                 ->assertUnprocessable()
                 ->assertJsonValidationErrors('section_id');
         }
         $this->assertSame(0, AiChatConversation::query()->count());
+    }
+
+    public function test_unpublished_section_is_accepted(): void
+    {
+        $student = $this->learningStudent();
+        $section = $this->publishedSection($this->enrollAsDefault($student));
+        $section->update(['status' => 'draft']);
+
+        $this->actingAs($student)->postJson(route('ai-chat.conversations.store'), ['section_id' => $section->id])
+            ->assertCreated();
+        $this->assertSame($section->id, AiChatConversation::query()->sole()->section_id);
+    }
+
+    public function test_section_of_passed_certification_is_accepted(): void
+    {
+        $student = $this->learningStudent();
+        $enrollment = $this->enrollAsDefault($student);
+        $enrollment->update(['status' => 'passed']);
+
+        $this->actingAs($student)->postJson(route('ai-chat.conversations.store'), ['section_id' => $this->publishedSection($enrollment)->id])
+            ->assertCreated();
+        $this->assertSame($enrollment->id, AiChatConversation::query()->sole()->enrollment_id);
+    }
+
+    public function test_section_without_learning_or_passed_enrollment_is_forbidden(): void
+    {
+        $student = $this->learningStudent();
+        $failed = $this->enrollAsDefault($student);
+        $failedSection = $this->publishedSection($failed);
+        $failed->update(['status' => 'failed']);
+        $othersSection = $this->publishedSection(Enrollment::factory()->learning()->create());
+        // 学習中止になる前に作った会話があっても再開できない
+        AiChatConversation::factory()->forEnrollment($failed)->forSection($failedSection)->create();
+
+        foreach ([$failedSection, $othersSection] as $section) {
+            $this->actingAs($student)
+                ->postJson(route('ai-chat.conversations.store'), ['section_id' => $section->id, 'message' => '質問'])
+                ->assertForbidden();
+        }
+        $this->assertSame(1, AiChatConversation::query()->count());
+        $this->assertSame([], $this->ai->calls);
     }
 
     public function test_context_enrollment_ignores_default_enrollment_not_learning(): void
@@ -223,9 +274,6 @@ class AiChatConversationTest extends TestCase
         $this->actingAs($student)->postJson(route('ai-chat.conversations.store'), ['message' => str_repeat('あ', 2001)])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('message');
-        $this->actingAs($student)->postJson(route('ai-chat.conversations.store'), ['source' => 'other'])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('source');
     }
 
     public function test_owner_can_rename_conversation_and_auto_title_stops(): void
@@ -265,8 +313,7 @@ class AiChatConversationTest extends TestCase
         $student = $this->learningStudent();
         $conversation = AiChatConversation::factory()->forStudent($student)->create();
         AiChatMessage::factory()->in($conversation)->fromStudent('質問')->create();
-        $answer = AiChatMessage::factory()->in($conversation)->fromAssistant('回答')->create();
-        $answer->metric()->create(['model' => 'm', 'response_time_ms' => 10]);
+        AiChatMessage::factory()->in($conversation)->fromAssistant('回答')->create();
         $other = AiChatConversation::factory()->forStudent($student)->create();
 
         $this->actingAs($student)->delete(route('ai-chat.conversations.destroy', $conversation))
@@ -276,21 +323,24 @@ class AiChatConversationTest extends TestCase
         $this->assertModelMissing($conversation);
         $this->assertModelExists($other);
         $this->assertDatabaseCount('ai_chat_messages', 0);
-        $this->assertDatabaseCount('ai_chat_message_metrics', 0);
     }
 
-    public function test_pages_tell_student_when_api_key_is_not_configured(): void
+    public function test_pages_show_error_page_when_api_key_is_not_configured(): void
     {
         $student = $this->learningStudent();
+        $conversation = AiChatConversation::factory()->forStudent($student)->create();
         $this->ai->notConfigured();
 
-        $this->actingAs($student)->get(route('ai-chat.index'))
-            ->assertOk()
-            ->assertSee('AI の API キーが設定されていないため、AI 相談は現在ご利用いただけません。');
+        foreach ([route('ai-chat.index'), route('ai-chat.conversations.show', $conversation)] as $url) {
+            $this->actingAs($student)->get($url)
+                ->assertStatus(500)
+                ->assertSee('AI 相談を利用できません')
+                ->assertSee(AiChatNotConfiguredException::MESSAGE);
+        }
+        $this->actingAs($student)->post(route('ai-chat.conversations.store'), ['message' => '質問'])
+            ->assertStatus(500)
+            ->assertSee('AI 相談を利用できません');
 
-        $conversation = AiChatConversation::factory()->forStudent($student)->create();
-        $this->actingAs($student)->get(route('ai-chat.conversations.show', $conversation))
-            ->assertOk()
-            ->assertSee('AI の API キーが設定されていないため、AI 相談は現在ご利用いただけません。');
+        $this->assertSame(1, AiChatConversation::query()->count());
     }
 }

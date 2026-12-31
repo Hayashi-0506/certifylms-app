@@ -5,14 +5,17 @@ declare(strict_types=1);
 namespace App\Services\AiChat;
 
 use App\Exceptions\AiChat\AiChatLlmException;
+use App\Exceptions\AiChat\AiChatNotConfiguredException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Gemini API(models/{model}:generateContent)で AI 応答を得る実装。
  *
  * - API キーは x-goog-api-key ヘッダで渡す(URL に載せない = ログやエラーに残さない)
+ * - API キーが未設定なら送らずに AiChatNotConfiguredException(500)
  * - 同期応答のみ(ストリーミングはスコープ外)。timeout 秒を超えたら失敗
  * - 2xx 以外・接続失敗・本文が空(安全フィルタでブロック等)はすべて AiChatLlmException にする
  */
@@ -25,9 +28,13 @@ final class GeminiAiChatClient implements AiChatLlmClient
         private readonly float $timeout,
     ) {}
 
-    public function isConfigured(): bool
+    public function ensureConfigured(): void
     {
-        return $this->apiKey !== null && trim($this->apiKey) !== '';
+        if ($this->apiKey === null || trim($this->apiKey) === '') {
+            Log::channel('ai-chat')->warning('AI 相談: GEMINI_API_KEY が未設定のため利用できません');
+
+            throw new AiChatNotConfiguredException;
+        }
     }
 
     public function model(): string
@@ -37,9 +44,7 @@ final class GeminiAiChatClient implements AiChatLlmClient
 
     public function generate(string $systemInstruction, array $contents): AiChatLlmReply
     {
-        if (! $this->isConfigured()) {
-            throw new AiChatLlmException('Gemini API キーが設定されていません。');
-        }
+        $this->ensureConfigured();
 
         $payload = [
             'contents' => array_map(fn (array $c) => [

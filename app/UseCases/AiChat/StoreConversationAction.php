@@ -10,13 +10,15 @@ use App\Models\AiChatConversation;
 use App\Models\Enrollment;
 use App\Models\Section;
 use App\Models\User;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 /**
  * AI 相談の会話を始める Action(S-A-02)。
  *
  * - 教材(Section)から始めた場合: 同じ Section の会話がすでにあれば、新しく作らずに最後に使った会話を再開する
- *   (同じ教材の会話を乱立させない)。資格の文脈は、その教材の資格の受講登録
- * - それ以外: 毎回新しい会話を作る。資格の文脈は受講生の既定の資格(学習中 / 合格のときだけ)
+ *   (同じ教材の会話を乱立させない)。資格の文脈は、その教材の資格の受講登録。
+ *   その資格の受講登録が学習中 / 修了でなければ、再開も含めて 403
+ * - それ以外: 毎回新しい会話を作る。資格の文脈は受講生の既定の資格(学習中 / 修了のときだけ)
  * - 最初の質問があれば、続けて SendMessageAction で AI の応答まで取得する。
  *   1 日の送信回数の上限に達しているときは、会話も作らずに DailyLimitExceededException
  */
@@ -25,10 +27,16 @@ final class StoreConversationAction
     public function __construct(private readonly SendMessageAction $sendMessage) {}
 
     /**
+     * @throws AccessDeniedHttpException
      * @throws DailyLimitExceededException
      */
     public function __invoke(User $student, ?Section $section, ?string $firstMessage): StoreConversationResult
     {
+        $enrollment = $this->contextEnrollment($student, $section);
+        if ($section !== null && $enrollment === null) {
+            throw new AccessDeniedHttpException('対象の資格に受講登録していません。');
+        }
+
         $firstMessage = $firstMessage !== null && trim($firstMessage) !== '' ? trim($firstMessage) : null;
         if ($firstMessage !== null) {
             SendMessageAction::ensureWithinDailyLimit($student);
@@ -39,7 +47,7 @@ final class StoreConversationAction
 
         if ($conversation === null) {
             $conversation = $student->aiChatConversations()->create([
-                'enrollment_id' => $this->contextEnrollment($student, $section)?->id,
+                'enrollment_id' => $enrollment?->id,
                 'section_id' => $section?->id,
                 'title' => $this->initialTitle($section, $firstMessage),
                 'last_message_at' => now(),

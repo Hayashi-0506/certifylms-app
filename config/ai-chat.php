@@ -13,29 +13,26 @@ declare(strict_types=1);
 
 return [
 
-    // 機能全体のスイッチ。false にするとウィジェット・サイドバーの入口・/ai-chat 配下のルートがすべて使えなくなる(404)
+    // 機能全体のスイッチ。false にすると /ai-chat 配下のルートを登録せず(404)、ウィジェット・サイドバーの入口も出さない
     'enabled' => (bool) env('AI_CHAT_ENABLED', true),
 
     // LLM の実装。gemini = Gemini API / fake = 外部通信なしのダミー応答(ローカル確認・テスト用)
     'driver' => env('AI_CHAT_DRIVER', 'gemini'),
 
     'gemini' => [
-        // 未設定(空)の環境では AI 相談は「利用できない」旨を案内し、Gemini には送らない
+        // 未設定(空)の環境では AiChatNotConfiguredException(500)を投げ、「利用できない」旨のエラー画面を出す
         'api_key' => env('GEMINI_API_KEY'),
-        'model' => env('GEMINI_MODEL', 'gemini-3.8-flash'),
+        'model' => env('GEMINI_MODEL', 'gemini-2.5-flash-lite'),
         'base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta'),
         // 同期応答の待ち時間の上限(秒)。超えたら失敗として扱う
         'timeout' => (float) env('GEMINI_TIMEOUT', 60),
     ],
 
     // 受講生 1 人あたりの 1 日(0:00〜24:00、アプリのタイムゾーン)の送信回数の上限。AI 応答に失敗した送信も数える
-    'daily_limit' => (int) env('AI_CHAT_DAILY_LIMIT', 30),
+    'daily_limit' => (int) env('AI_CHAT_DAILY_LIMIT', 50),
 
     // AI への入力に引き継ぐ直近のメッセージ件数(受講生・AI の発言を合わせた件数。今回の質問は含まない)
     'history_limit' => (int) env('AI_CHAT_HISTORY_LIMIT', 20),
-
-    // 教材から始めた会話で、AI への入力に添える Section 本文の最大文字数(0 で本文は添えない)
-    'section_body_limit' => (int) env('AI_CHAT_SECTION_BODY_LIMIT', 3000),
 
     // 会話タイトルの AI 自動生成のスイッチ。false なら最初の質問から作った仮タイトルのまま
     'auto_title' => (bool) env('AI_CHAT_AUTO_TITLE', true),
