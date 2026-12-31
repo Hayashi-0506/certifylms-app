@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Services\AiChat;
 
 use App\Exceptions\AiChat\AiChatLlmException;
+use App\Exceptions\AiChat\AiChatNotConfiguredException;
 use App\Services\AiChat\GeminiAiChatClient;
 use App\Services\AiChat\TitleGenerator;
 use Illuminate\Http\Client\ConnectionException;
@@ -17,13 +18,13 @@ use Tests\TestCase;
  */
 class GeminiAiChatClientTest extends TestCase
 {
-    private const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent';
+    private const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent';
 
     private function client(?string $apiKey = 'test-key'): GeminiAiChatClient
     {
         return new GeminiAiChatClient(
             apiKey: $apiKey,
-            model: 'gemini-3.8-flash',
+            model: 'gemini-2.5-flash-lite',
             baseUrl: 'https://generativelanguage.googleapis.com/v1beta/',
             timeout: 30,
         );
@@ -40,7 +41,7 @@ class GeminiAiChatClientTest extends TestCase
                 'finishReason' => 'STOP',
             ]],
             'usageMetadata' => ['promptTokenCount' => 120, 'candidatesTokenCount' => 45, 'totalTokenCount' => 180],
-            'modelVersion' => 'gemini-3.8-flash-001',
+            'modelVersion' => 'gemini-2.5-flash-lite-001',
         ];
     }
 
@@ -68,7 +69,7 @@ class GeminiAiChatClientTest extends TestCase
         });
 
         $this->assertSame('回答です', $reply->text);
-        $this->assertSame('gemini-3.8-flash-001', $reply->model);
+        $this->assertSame('gemini-2.5-flash-lite-001', $reply->model);
         $this->assertSame(120, $reply->inputTokens);
         $this->assertSame(45, $reply->outputTokens);
         $this->assertSame(180, $reply->totalTokens);
@@ -138,22 +139,26 @@ class GeminiAiChatClientTest extends TestCase
         }
     }
 
-    public function test_missing_api_key_is_not_configured_and_never_calls_gemini(): void
+    public function test_missing_api_key_throws_not_configured_exception_and_never_calls_gemini(): void
     {
         Http::fake();
 
         foreach ([null, '', '  '] as $key) {
-            $client = $this->client($key);
-            $this->assertFalse($client->isConfigured());
             try {
-                $client->generate('', [['role' => 'user', 'text' => 'Q']]);
+                $this->client($key)->generate('', [['role' => 'user', 'text' => 'Q']]);
                 $this->fail('例外が発生しませんでした');
-            } catch (AiChatLlmException) {
+            } catch (AiChatNotConfiguredException $e) {
+                $this->assertSame(500, $e->getStatusCode());
             }
         }
 
         Http::assertNothingSent();
-        $this->assertTrue($this->client()->isConfigured());
+    }
+
+    public function test_default_model_and_daily_limit(): void
+    {
+        $this->assertSame('gemini-2.5-flash-lite', config('ai-chat.gemini.model'));
+        $this->assertSame(50, config('ai-chat.daily_limit'));
     }
 
     public function test_title_is_sanitized_to_one_short_line(): void

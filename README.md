@@ -191,27 +191,28 @@ sail bin pint --test     # 整形漏れの確認（CI 相当のチェック）
 
 ### AI 相談（Gemini）
 
-学習中の受講生は、全画面右下のボタン（フローティングウィジェット）とサイドバーの「AI 相談」から、生成 AI（Gemini）に学習相談ができます。教材画面から開くとその教材の内容を、それ以外では受講生の既定の資格を踏まえて回答します。
+学習中の受講生は、全画面右下のボタン（フローティングウィジェット）とサイドバーの「AI 相談」から、生成 AI（Gemini）に学習相談ができます。教材画面から開くとその教材の見出し（Part / Chapter / Section）と資格名を、それ以外では受講生の既定の資格を踏まえて回答します。
 
 - **ローカル（既定）**: `.env.example` は `AI_CHAT_DRIVER=fake` です。Gemini には接続せず、ダミーの応答を返します。初期データでは、受講生（student@certify-lms.test）に 4 件の会話（教材から始めた会話・AI 応答がエラーの会話を含む）が入っています
 - **実際の Gemini を使う場合**:
   1. [Google AI Studio](https://aistudio.google.com/apikey) で API キーを発行する
-  2. `.env` を `AI_CHAT_DRIVER=gemini` にし、`GEMINI_API_KEY` を設定する（モデルは `GEMINI_MODEL`、既定 `gemini-3.8-flash`）
+  2. `.env` を `AI_CHAT_DRIVER=gemini` にし、`GEMINI_API_KEY` を設定する（モデルは `GEMINI_MODEL`、既定 `gemini-2.5-flash-lite`）
   3. `sail artisan config:clear`
-- `AI_CHAT_DRIVER=gemini` で `GEMINI_API_KEY` が空のときは、AI 相談の画面と送信時に「利用できない」旨を案内し、Gemini には送りません
+- `AI_CHAT_DRIVER=gemini` で `GEMINI_API_KEY` が空のときは、`/ai-chat` 配下が 500 になり、「利用できない」旨のエラー画面を表示します（`AiChatNotConfiguredException`）
 - その他の設定（`config/ai-chat.php`）
 
 | 環境変数 | 既定値 | 内容 |
 |---|---|---|
-| `AI_CHAT_ENABLED` | `true` | `false` で機能全体を無効化（ウィジェット・サイドバーの入口を隠し、`/ai-chat` 配下は 404） |
-| `AI_CHAT_DAILY_LIMIT` | `30` | 受講生 1 人あたりの 1 日（0:00〜24:00）の送信回数の上限。AI 応答に失敗した送信も数える |
+| `AI_CHAT_ENABLED` | `true` | `false` で機能全体を無効化（`/ai-chat` 配下のルートを登録せず 404。ウィジェット・サイドバーの入口も出ない） |
+| `AI_CHAT_DAILY_LIMIT` | `50` | 受講生 1 人あたりの 1 日（0:00〜24:00）の送信回数の上限。AI 応答に失敗した送信も数える |
 | `AI_CHAT_HISTORY_LIMIT` | `20` | AI への入力に引き継ぐ直近のメッセージ件数 |
-| `AI_CHAT_SECTION_BODY_LIMIT` | `3000` | 教材から始めた会話で AI に添える教材本文の最大文字数（`0` で本文は添えない） |
 | `AI_CHAT_AUTO_TITLE` | `true` | `false` で会話タイトルの AI 自動生成を止める |
 | `AI_CHAT_SYSTEM_PROMPT` | （config に記載） | システムプロンプト |
 | `GEMINI_TIMEOUT` | `60` | Gemini の応答を待つ上限（秒） |
 
-- AI 応答のモデル名・トークン数・応答時間は `ai_chat_message_metrics` テーブルと `storage/logs/ai-chat-*.log` に記録します（受講生には表示しません）。ログに質問・回答の本文は残しません
+- AI 応答のモデル名・トークン数・応答時間は `ai_chat_messages` テーブルと `storage/logs/ai-chat-*.log` に記録します（受講生には表示しません）。ログに質問・回答の本文は残しません
+- `AI_CHAT_ENABLED` を切り替えたら `sail artisan optimize:clear` を実行してください（ルートの登録を切り替えるため、`route:cache` を使う環境ではキャッシュの作り直しが必要です）
+- 教材の本文は AI に渡しません（RAG・本文埋め込みは見送り）
 
 ### 追加面談購入（Stripe）
 

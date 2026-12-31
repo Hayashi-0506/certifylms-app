@@ -56,7 +56,7 @@ class AppServiceProvider extends ServiceProvider
 
             return new GeminiAiChatClient(
                 apiKey: $config['gemini']['api_key'] ?? null,
-                model: (string) ($config['gemini']['model'] ?? 'gemini-3.8-flash'),
+                model: (string) ($config['gemini']['model'] ?? 'gemini-2.5-flash-lite'),
                 baseUrl: (string) ($config['gemini']['base_url'] ?? 'https://generativelanguage.googleapis.com/v1beta'),
                 timeout: (float) ($config['gemini']['timeout'] ?? 60),
             );
