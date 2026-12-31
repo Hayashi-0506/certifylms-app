@@ -24,9 +24,10 @@ return new class extends Migration
             $table->timestamp('resolved_at')->nullable();
             $table->timestamps();
 
-            // 一覧: 資格 × 解決状態で絞り込み → 新着順
-            $table->index(['certification_id', 'status', 'created_at'], 'qa_threads_cert_status_created_idx');
-            $table->index('created_at', 'qa_threads_created_idx');
+            // 一覧: 資格 × 解決状態の絞り込み
+            $table->index(['certification_id', 'status']);
+            // 投稿者のスレッド取得
+            $table->index('user_id');
         });
     }
 

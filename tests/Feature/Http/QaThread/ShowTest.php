@@ -49,8 +49,13 @@ class ShowTest extends TestCase
         CertificationCoachAssignment::factory()->create(['certification_id' => $archived->id, 'user_id' => $coach->id]);
         $thread = QaThread::factory()->forCertification($archived)->create();
 
-        $this->actingAs($student)->get(route('qa-board.show', $thread))->assertForbidden();
-        $this->actingAs($coach)->get(route('qa-board.show', $thread))->assertForbidden();
+        // 公開停止中の資格は資格自体が見えない扱いとし、受講生・コーチとも 404
+        $this->actingAs($student)->get(route('qa-board.show', $thread))->assertNotFound();
+        $this->actingAs($coach)->get(route('qa-board.show', $thread))->assertNotFound();
+        $this->actingAs($student)->post(route('qa-board.replies.store', $thread), ['body' => '回答'])->assertNotFound();
+        $this->actingAs($coach)->post(route('qa-board.replies.store', $thread), ['body' => '回答'])->assertNotFound();
+
+        $this->assertDatabaseCount('qa_replies', 0);
     }
 
     public function test_coach_cannot_view_thread_of_unassigned_certification(): void

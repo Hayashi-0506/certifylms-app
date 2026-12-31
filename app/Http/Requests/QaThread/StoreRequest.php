@@ -12,6 +12,9 @@ use Illuminate\Validation\Rule;
 /**
  * 質問スレッドの新規投稿リクエスト(受講生のみ)。
  * 資格は公開中のものに限る(受講登録の有無は問わない)。公開停止中の資格を送られた場合は exists ルールで弾く。
+ *
+ * タイトル・本文は全角・半角の空白(改行を含む)だけの入力を not_regex で拒否する
+ * (半角空白は TrimStrings で空になり required で弾かれるが、全角空白は trim されないため)。
  */
 class StoreRequest extends FormRequest
 {
@@ -32,8 +35,8 @@ class StoreRequest extends FormRequest
                 Rule::exists('certifications', 'id')
                     ->where('status', CertificationStatus::Published->value),
             ],
-            'title' => ['required', 'string', 'max:200'],
-            'body' => ['required', 'string', 'max:5000'],
+            'title' => ['required', 'string', 'max:200', 'not_regex:/\A[\s\x{3000}]+\z/u'],
+            'body' => ['required', 'string', 'max:5000', 'not_regex:/\A[\s\x{3000}]+\z/u'],
         ];
     }
 

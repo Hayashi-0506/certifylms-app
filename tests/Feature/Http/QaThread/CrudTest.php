@@ -11,6 +11,7 @@ use App\Models\QaReply;
 use App\Models\QaThread;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -82,6 +83,56 @@ class CrudTest extends TestCase
             ->assertSessionHasErrors(['certification_id', 'title', 'body']);
     }
 
+    #[DataProvider('blankTextProvider')]
+    public function test_store_rejects_blank_only_title_and_body(string $blank): void
+    {
+        $student = User::factory()->student()->inProgress()->create();
+        $cert = Certification::factory()->published()->create();
+
+        $this->actingAs($student)
+            ->post(route('qa-board.store'), ['certification_id' => $cert->id, 'title' => $blank, 'body' => $blank])
+            ->assertSessionHasErrors(['title', 'body']);
+
+        $this->assertDatabaseCount('qa_threads', 0);
+    }
+
+    #[DataProvider('blankTextProvider')]
+    public function test_update_rejects_blank_only_title_and_body(string $blank): void
+    {
+        $student = User::factory()->student()->inProgress()->create();
+        $thread = QaThread::factory()->byUser($student)->create(['title' => '元のタイトル']);
+
+        $this->actingAs($student)
+            ->patch(route('qa-board.update', $thread), ['title' => $blank, 'body' => $blank])
+            ->assertSessionHasErrors(['title', 'body']);
+
+        $this->assertSame('元のタイトル', $thread->refresh()->title);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function blankTextProvider(): array
+    {
+        return [
+            '全角空白のみ' => ['　　'],
+            '半角空白のみ' => ['   '],
+            '全角・半角・改行の混在' => [" 　\n　 "],
+        ];
+    }
+
+    public function test_store_accepts_text_surrounded_by_full_width_spaces(): void
+    {
+        $student = User::factory()->student()->inProgress()->create();
+        $cert = Certification::factory()->published()->create();
+
+        $this->actingAs($student)
+            ->post(route('qa-board.store'), ['certification_id' => $cert->id, 'title' => '　質問　', 'body' => '　本文　'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseCount('qa_threads', 1);
+    }
+
     public function test_store_rejects_unpublished_certification(): void
     {
         $student = User::factory()->student()->inProgress()->create();
@@ -148,7 +199,31 @@ class CrudTest extends TestCase
         $thread = QaThread::factory()->byUser($student)->create();
         QaReply::factory()->forThread($thread)->create();
 
-        $this->actingAs($student)->delete(route('qa-board.destroy', $thread))->assertForbidden();
+        $this->actingAs($student)
+            ->from(route('qa-board.show', $thread))
+            ->delete(route('qa-board.destroy', $thread))
+            ->assertRedirect(route('qa-board.show', $thread))
+            ->assertSessionHas('error', '回答が付いているスレッドは削除できません。');
+
+        $this->actingAs($student)
+            ->deleteJson(route('qa-board.destroy', $thread))
+            ->assertStatus(409);
+
+        $this->assertDatabaseHas('qa_threads', ['id' => $thread->id]);
+    }
+
+    public function test_author_gets_not_found_for_thread_of_unpublished_certification(): void
+    {
+        $student = User::factory()->student()->inProgress()->create();
+        $thread = QaThread::factory()
+            ->byUser($student)
+            ->forCertification(Certification::factory()->archived()->create())
+            ->create();
+
+        $this->actingAs($student)->get(route('qa-board.edit', $thread))->assertNotFound();
+        $this->actingAs($student)->patch(route('qa-board.update', $thread), ['title' => 't', 'body' => 'b'])->assertNotFound();
+        $this->actingAs($student)->delete(route('qa-board.destroy', $thread))->assertNotFound();
+        $this->actingAs($student)->post(route('qa-board.resolve', $thread))->assertNotFound();
 
         $this->assertDatabaseHas('qa_threads', ['id' => $thread->id]);
     }
