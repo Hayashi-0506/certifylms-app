@@ -70,7 +70,7 @@ class CrudTest extends TestCase
             'title 未入力' => ['title', ''],
             'title 101 文字' => ['title', str_repeat('あ', 101)],
             'description 1001 文字' => ['description', str_repeat('あ', 1001)],
-            'target_date 形式不正' => ['target_date', '2030/01/31'],
+            'target_date 日付でない文字列' => ['target_date', 'abc'],
             'target_date 存在しない日付' => ['target_date', '2030-02-30'],
         ];
     }
@@ -103,56 +103,41 @@ class CrudTest extends TestCase
         $this->assertDatabaseCount('enrollment_goals', 1);
     }
 
-    public function test_rejects_past_target_date_on_store(): void
+    public function test_invalid_target_date_message(): void
     {
         [$student, $enrollment] = $this->ownEnrollment();
 
         $this->actingAs($student)
-            ->post(route('enrollments.goals.store', $enrollment), [
-                'title' => '期限切れの目標',
-                'target_date' => today()->subDay()->toDateString(),
-            ])
-            ->assertSessionHasErrors([
-                'target_date' => '目標期日 は '.today()->toDateString().' 以降の日付を指定してください。',
-            ]);
-
-        $this->assertDatabaseCount('enrollment_goals', 0);
+            ->post(route('enrollments.goals.store', $enrollment), ['title' => '目標', 'target_date' => 'abc'])
+            ->assertSessionHasErrors(['target_date' => '目標期日 は有効な日付ではありません。']);
     }
 
-    public function test_update_rejects_changing_target_date_to_past(): void
+    public function test_past_target_date_can_be_stored(): void
+    {
+        [$student, $enrollment] = $this->ownEnrollment();
+        $yesterday = today()->subDay()->toDateString();
+
+        // 受講生が過去の目標を後から記録できる
+        $this->actingAs($student)
+            ->post(route('enrollments.goals.store', $enrollment), ['title' => '過去の目標', 'target_date' => $yesterday])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success', '目標を追加しました。');
+
+        $this->assertSame($yesterday, EnrollmentGoal::query()->sole()->target_date->toDateString());
+    }
+
+    public function test_target_date_can_be_changed_to_past(): void
     {
         [$student, $enrollment] = $this->ownEnrollment();
         $goal = EnrollmentGoal::factory()->forEnrollment($enrollment)->create(['target_date' => today()->addDays(10)->toDateString()]);
+        $past = today()->subDays(5)->toDateString();
 
         $this->actingAs($student)
-            ->patch(route('enrollment-goals.update', $goal), [
-                'title' => $goal->title,
-                'target_date' => today()->subDay()->toDateString(),
-            ])
-            ->assertSessionHasErrors('target_date');
+            ->patch(route('enrollment-goals.update', $goal), ['title' => $goal->title, 'target_date' => $past])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success', '目標を更新しました。');
 
-        $this->assertSame(today()->addDays(10)->toDateString(), $goal->refresh()->target_date->toDateString());
-    }
-
-    public function test_update_keeps_existing_overdue_target_date(): void
-    {
-        [$student, $enrollment] = $this->ownEnrollment();
-        $overdue = today()->subDays(3)->toDateString();
-        $goal = EnrollmentGoal::factory()->forEnrollment($enrollment)->create(['title' => '元の目標', 'target_date' => $overdue]);
-
-        // 登録後に期日が過ぎた目標は、期日を変えずにタイトルだけ直せる
-        $this->actingAs($student)
-            ->patch(route('enrollment-goals.update', $goal), ['title' => '直した目標', 'target_date' => $overdue])
-            ->assertSessionHasNoErrors();
-
-        $goal->refresh();
-        $this->assertSame('直した目標', $goal->title);
-        $this->assertSame($overdue, $goal->target_date->toDateString());
-
-        // 別の過去日への変更はできない
-        $this->actingAs($student)
-            ->patch(route('enrollment-goals.update', $goal), ['title' => '直した目標', 'target_date' => today()->subDays(5)->toDateString()])
-            ->assertSessionHasErrors('target_date');
+        $this->assertSame($past, $goal->refresh()->target_date->toDateString());
     }
 
     public function test_cannot_add_goal_to_others_enrollment(): void

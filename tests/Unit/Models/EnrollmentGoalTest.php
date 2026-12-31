@@ -49,4 +49,17 @@ class EnrollmentGoalTest extends TestCase
             EnrollmentGoal::query()->displayOrder()->pluck('title')->all(),
         );
     }
+
+    public function test_display_order_puts_newer_goal_first_on_same_target_date(): void
+    {
+        $enrollment = Enrollment::factory()->create();
+        $date = now()->addDays(7)->toDateString();
+        $make = fn (string $title, array $attrs) => EnrollmentGoal::factory()->forEnrollment($enrollment)->create(['title' => $title, 'target_date' => $date] + $attrs);
+
+        $make('middle', ['created_at' => now()->subDays(2)]);
+        $make('oldest', ['created_at' => now()->subDays(3)]);
+        $make('newest', ['created_at' => now()->subDay()]);
+
+        $this->assertSame(['newest', 'middle', 'oldest'], $enrollment->goals()->pluck('title')->all());
+    }
 }
