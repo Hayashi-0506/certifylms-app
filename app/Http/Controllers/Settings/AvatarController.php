@@ -21,7 +21,7 @@ class AvatarController extends Controller
         $action($request->user(), $request->file('avatar'));
 
         return redirect()
-            ->route('settings.profile.edit')
+            ->route('settings.profile.edit', ['tab' => 'profile'])
             ->with('success', 'アイコン画像を更新しました。');
     }
 
@@ -30,7 +30,7 @@ class AvatarController extends Controller
         $action($request->user());
 
         return redirect()
-            ->route('settings.profile.edit')
+            ->route('settings.profile.edit', ['tab' => 'profile'])
             ->with('success', 'アイコン画像を削除しました。');
     }
 }

@@ -12,7 +12,7 @@ use Illuminate\Foundation\Http\FormRequest;
  *
  * メールアドレス・ロール等はルールに含めないため、送信されても validated() に入らず更新されない。
  * 固定面談 URL はコーチのときだけルールに含め、受講生 / 管理者が送っても無視する。
- * コーチの固定面談 URL は面談予約時にスナップショットされるため、オンボーディングと同じく必須とする。
+ * コーチの固定面談 URL は任意で、空で送信すると NULL にクリアされる(オンボーディングでは必須)。
  */
 class UpdateRequest extends FormRequest
 {
@@ -32,7 +32,7 @@ class UpdateRequest extends FormRequest
         ];
 
         if ($this->user()?->role === UserRole::Coach) {
-            $rules['meeting_url'] = ['required', 'string', 'url', 'max:500'];
+            $rules['meeting_url'] = ['nullable', 'string', 'url', 'max:500'];
         }
 
         return $rules;

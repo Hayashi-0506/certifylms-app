@@ -48,7 +48,7 @@ class StoreTest extends TestCase
             'avatar' => UploadedFile::fake()->image('me.png', 200, 200),
         ]);
 
-        $response->assertRedirect(route('settings.profile.edit'));
+        $response->assertRedirect(route('settings.profile.edit', ['tab' => 'profile']));
         $response->assertSessionHas('success', 'アイコン画像を更新しました。');
 
         $path = $user->fresh()->getRawOriginal('avatar_url');
@@ -89,7 +89,7 @@ class StoreTest extends TestCase
 
         $this->actingAs($user)->post(route('settings.avatar.store'), [
             'avatar' => UploadedFile::fake()->image('new.png'),
-        ])->assertRedirect(route('settings.profile.edit'));
+        ])->assertRedirect(route('settings.profile.edit', ['tab' => 'profile']));
 
         Storage::disk('public')->assertMissing('avatars/old.png');
         Storage::disk('public')->assertExists($user->fresh()->getRawOriginal('avatar_url'));
@@ -100,10 +100,10 @@ class StoreTest extends TestCase
         $user = User::factory()->student()->create();
 
         $response = $this->actingAs($user)
-            ->from(route('settings.profile.edit'))
+            ->from(route('settings.profile.edit', ['tab' => 'profile']))
             ->post(route('settings.avatar.store'), []);
 
-        $response->assertRedirect(route('settings.profile.edit'));
+        $response->assertRedirect(route('settings.profile.edit', ['tab' => 'profile']));
         $response->assertSessionHasErrors(['avatar' => 'アイコン画像 を入力してください。']);
     }
 
@@ -112,7 +112,7 @@ class StoreTest extends TestCase
         $user = User::factory()->student()->create();
 
         $response = $this->actingAs($user)
-            ->from(route('settings.profile.edit'))
+            ->from(route('settings.profile.edit', ['tab' => 'profile']))
             ->post(route('settings.avatar.store'), [
                 'avatar' => UploadedFile::fake()->create('big.png', 2049, 'image/png'),
             ]);
@@ -127,7 +127,7 @@ class StoreTest extends TestCase
         $user = User::factory()->student()->create();
 
         $response = $this->actingAs($user)
-            ->from(route('settings.profile.edit'))
+            ->from(route('settings.profile.edit', ['tab' => 'profile']))
             ->post(route('settings.avatar.store'), [
                 'avatar' => UploadedFile::fake()->create($filename, 10, $mimeType),
             ]);

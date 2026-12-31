@@ -15,7 +15,7 @@ use App\Models\User;
 final class UpdateAction
 {
     /**
-     * @param array{name: string, bio?: ?string, meeting_url?: string} $validated
+     * @param array{name: string, bio?: ?string, meeting_url?: ?string} $validated
      *
      * @return User 更新後のユーザー
      */
