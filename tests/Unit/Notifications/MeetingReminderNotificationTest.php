@@ -37,11 +37,13 @@ class MeetingReminderNotificationTest extends TestCase
         $notification = new MeetingReminderNotification($this->meeting, MeetingReminderWindow::Eve, $student);
         $data = $notification->toArray($student);
 
-        $this->assertSame(['database', 'mail'], $notification->via($student));
+        $this->assertSame(['mail', 'database'], $notification->via($student));
         $this->assertSame('meeting_reminder', $data['notification_type']);
         $this->assertSame('明日、面談の予定があります', $data['title']);
         $this->assertSame('指導 太郎 コーチ との面談: 2026/12/21 10:00〜11:00 / 相談内容: 過去問の進め方を相談したい', $data['message']);
         $this->assertSame('/meetings/'.$this->meeting->id, $data['url']);
+        $this->assertSame($this->meeting->id, $data['meeting_id']);
+        $this->assertSame('eve', $data['window']);
 
         $mail = $notification->toMail($student);
         $this->assertSame('【Certify LMS】明日、面談の予定があります', $mail->subject);
@@ -59,6 +61,7 @@ class MeetingReminderNotificationTest extends TestCase
 
         $this->assertSame('まもなく面談が始まります(1 時間前)', $data['title']);
         $this->assertSame('受講 花子 さん との面談: 2026/12/21 10:00〜11:00', $data['message']);
+        $this->assertSame('one_hour_before', $data['window']);
 
         $mail = $notification->toMail($coach);
         $this->assertSame('【Certify LMS】まもなく面談が始まります(1 時間前)', $mail->subject);

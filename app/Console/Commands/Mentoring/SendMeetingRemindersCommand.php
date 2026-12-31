@@ -13,10 +13,12 @@ use Illuminate\Console\Command;
  * 予約済み面談の事前リマインダー(前日 / 開始 1 時間前)を当事者へ配信する Schedule Command。
  *
  * - `--window=eve`: 翌日に予定されている面談へ前日リマインダーを送る(毎日 1 回起動)
- * - `--window=one_hour_before`: 60 分以内に始まる面談へ直前リマインダーを送る(15 分間隔で起動)
+ * - `--window=one_hour_before`: 55〜65 分後に始まる面談へ直前リマインダーを送る(5 分間隔で起動)
  *
  * 二重配信の防止は SendMeetingReminderAction が担うため、重複起動・手動での再実行をしても同じ通知は 1 回しか届かない。
- * 処理中に配信記録が増えて候補から外れていくため、オフセットではなく主キー基準(chunkById)で分割取得する。
+ * 配信に失敗した受信者には、面談が対象の時間帯にある間、次回の起動で再送される。
+ * 処理中にキャンセルされた面談が候補から外れても取りこぼさないよう、主キー基準(chunkById)で分割取得する。
+ * 時間帯の判定がぶれないよう、起動時刻を 1 回だけ取得して全件に使う。
  */
 class SendMeetingRemindersCommand extends Command
 {
@@ -37,13 +39,15 @@ class SendMeetingRemindersCommand extends Command
             return self::INVALID;
         }
 
+        $now = now();
         $count = 0;
 
         Meeting::query()
-            ->dueForReminder($window, now())
-            ->chunkById(100, function ($meetings) use ($action, $window, &$count): void {
+            ->dueForReminder($window, $now)
+            ->with(['student', 'coach'])
+            ->chunkById(100, function ($meetings) use ($action, $window, $now, &$count): void {
                 foreach ($meetings as $meeting) {
-                    if ($action($meeting, $window)) {
+                    if ($action($meeting, $window, $now)) {
                         $count++;
                     }
                 }
