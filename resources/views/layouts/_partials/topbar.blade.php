@@ -6,6 +6,8 @@
 @php
     $user = auth()->user();
     $notificationBadge = $notificationBadge ?? 0;
+    // 通知ポップオーバーは受講生・コーチのみ。管理者のベルは通知一覧ページへ移動する(notification-bell.js)。
+    $usesNotificationPopover = $user?->role !== \App\Enums\UserRole::Admin;
     // 教材検索は受講生のみが対象（管理者・コーチ向けの横断検索エンドポイントは存在しない）。
     // 検索結果はデフォルト資格にスコープされるため、デフォルト資格が設定されているときだけ検索バーを出す。
     $searchCertificationId = $user?->role === \App\Enums\UserRole::Student
@@ -49,9 +51,11 @@
             <button
                 type="button"
                 data-notification-popover-trigger
-                aria-haspopup="dialog"
-                aria-expanded="false"
-                aria-controls="notification-popover-panel"
+                @if ($usesNotificationPopover)
+                    aria-haspopup="dialog"
+                    aria-expanded="false"
+                    aria-controls="notification-popover-panel"
+                @endif
                 aria-label="通知 ({{ $notificationBadge }} 件未読)"
                 class="relative inline-flex h-9 w-9 items-center justify-center rounded-[12px] text-ink-700 bg-white/50 border border-subtle hover:bg-white hover:border-primary-200 hover:text-primary-700 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 transition-all"
             >
@@ -67,7 +71,9 @@
                 </span>
             </button>
 
-            @include('notifications._partials.notification-popover')
+            @if ($usesNotificationPopover)
+                @include('notifications._partials.notification-popover')
+            @endif
         </div>
     @endif
 

@@ -13,7 +13,7 @@
  * XSRF-TOKEN Cookie を受け取り、更新系リクエストには X-XSRF-TOKEN ヘッダで返す。
  * CSRF トークン不一致(419)のときは Cookie を取り直して 1 回だけやり直す。
  *
- * 管理者は API の対象外(403)なので、従来どおり通知一覧(フッターリンクの遷移先)へ移動する。
+ * 管理者の画面にはポップオーバーの HTML がないので、API は呼ばずに通知一覧ページへ移動する。
  *
  * 関連: resources/views/layouts/_partials/topbar.blade.php / notifications/_partials/notification-popover.blade.php
  *       routes/api.php(/api/v1/notifications)
@@ -21,6 +21,7 @@
 
 const API_BASE = '/api/v1/notifications';
 const CSRF_COOKIE_URL = '/sanctum/csrf-cookie';
+const FULL_PAGE_URL = '/notifications';
 
 const UNREAD_ROW_CLASSES = ['bg-primary-50/30'];
 const PANEL_HIDDEN_CLASSES = ['opacity-0', '-translate-y-1'];
@@ -75,7 +76,11 @@ async function apiRequest(method, url, { retried = false } = {}) {
 function setupPopover(root) {
     const trigger = root.querySelector('[data-notification-popover-trigger]');
     const panel = root.querySelector('[data-notification-popover-panel]');
-    if (!trigger || !panel) return;
+    if (!trigger) return;
+    if (!panel) {
+        trigger.addEventListener('click', () => window.location.assign(FULL_PAGE_URL));
+        return;
+    }
 
     const badge = root.querySelector('[data-notification-popover-badge]');
     const tabs = [...panel.querySelectorAll('[data-notification-popover-tab]')];
@@ -85,10 +90,8 @@ function setupPopover(root) {
     const empty = panel.querySelector('[data-notification-popover-empty]');
     const items = panel.querySelector('[data-notification-popover-items]');
     const template = panel.querySelector('[data-notification-popover-row-template]');
-    const footerLink = panel.querySelector('[data-notification-popover-footer-link]');
 
     const emptyText = empty?.textContent.trim() ?? '';
-    const fullPageUrl = footerLink?.href ?? '/notifications';
 
     let isOpen = false;
     let currentTab = 'all';
@@ -211,11 +214,6 @@ function setupPopover(root) {
             window.location.reload();
             return;
         }
-        if (error.status === 403) {
-            // ポップオーバーの対象外(管理者): 通知一覧ページへ
-            window.location.assign(fullPageUrl);
-            return;
-        }
         showState('empty', message);
     }
 
@@ -233,7 +231,7 @@ function setupPopover(root) {
         } catch (error) {
             busy = false;
             link.removeAttribute('aria-busy');
-            if (error.status === 401 || error.status === 403) {
+            if (error.status === 401) {
                 handleError(error);
                 return;
             }
