@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Services\GoogleCalendar;
 
 use App\Exceptions\GoogleCalendar\GoogleCalendarException;
+use App\Exceptions\GoogleCalendar\GoogleOAuthException;
 use App\Models\GoogleCalendarCredential;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Closure;
 use Google\Client;
 use Google\Service\Calendar;
 use Google\Service\Calendar\Event;
@@ -25,6 +27,9 @@ use Throwable;
  * スコープは「予定の登録・削除(calendar.events)」「空き状況の参照(calendar.freebusy)」と、
  * 連携したアカウントを ID トークンで特定するための openid / email に絞る(予定の中身は読まない)。
  * refresh_token を確実に受け取るため access_type=offline + prompt=consent で同意画面を出す。
+ *
+ * access_token が切れていたら(保存済みの期限が近い / API が 401 を返した)refresh_token で更新し、API を 1 回だけ呼び直す。
+ * 更新にも失敗したら GoogleCalendarException を投げ、呼び出し側(GoogleCalendarSyncService)がその API をスキップする。
  */
 final class GoogleApiCalendarClient implements GoogleCalendarClient
 {
@@ -73,7 +78,7 @@ final class GoogleApiCalendarClient implements GoogleCalendarClient
             }
         }
         if (empty($token['refresh_token'])) {
-            throw new GoogleCalendarException('Google から refresh_token が返されませんでした。');
+            throw GoogleOAuthException::missingRefreshToken();
         }
         if (empty($token['id_token'])) {
             throw new GoogleCalendarException('Google から ID トークンが返されませんでした。');
@@ -99,8 +104,6 @@ final class GoogleApiCalendarClient implements GoogleCalendarClient
 
     public function busyIntervals(GoogleCalendarCredential $credential, CarbonInterface $from, CarbonInterface $to): array
     {
-        $calendar = new Calendar($this->authorizedClient($credential));
-
         $request = new FreeBusyRequest;
         $request->setTimeMin($from->toRfc3339String());
         $request->setTimeMax($to->toRfc3339String());
@@ -110,7 +113,7 @@ final class GoogleApiCalendarClient implements GoogleCalendarClient
         $request->setItems([$item]);
 
         try {
-            $response = $calendar->freebusy->query($request);
+            $response = $this->callApi($credential, fn (Calendar $calendar) => $calendar->freebusy->query($request));
         } catch (Throwable $e) {
             throw new GoogleCalendarException('Google カレンダーの空き状況を取得できませんでした。', 0, $e);
         }
@@ -133,8 +136,6 @@ final class GoogleApiCalendarClient implements GoogleCalendarClient
 
     public function insertEvent(GoogleCalendarCredential $credential, GoogleCalendarEvent $event): string
     {
-        $calendar = new Calendar($this->authorizedClient($credential));
-
         $body = new Event([
             'summary' => $event->summary,
             'description' => $event->description,
@@ -144,7 +145,7 @@ final class GoogleApiCalendarClient implements GoogleCalendarClient
         $body->setEnd(new EventDateTime(['dateTime' => $event->end->toRfc3339String(), 'timeZone' => self::TIME_ZONE]));
 
         try {
-            return (string) $calendar->events->insert(self::CALENDAR, $body)->getId();
+            return (string) $this->callApi($credential, fn (Calendar $calendar) => $calendar->events->insert(self::CALENDAR, $body))->getId();
         } catch (Throwable $e) {
             throw new GoogleCalendarException('Google カレンダーへ予定を登録できませんでした。', 0, $e);
         }
@@ -152,10 +153,8 @@ final class GoogleApiCalendarClient implements GoogleCalendarClient
 
     public function deleteEvent(GoogleCalendarCredential $credential, string $eventId): void
     {
-        $calendar = new Calendar($this->authorizedClient($credential));
-
         try {
-            $calendar->events->delete(self::CALENDAR, $eventId);
+            $this->callApi($credential, fn (Calendar $calendar) => $calendar->events->delete(self::CALENDAR, $eventId));
         } catch (GoogleServiceException $e) {
             // コーチが Google 側で先に消していた場合は、目的(予定が残らない)を満たしているので成功扱い
             if (in_array($e->getCode(), [404, 410], true)) {
@@ -205,16 +204,42 @@ final class GoogleApiCalendarClient implements GoogleCalendarClient
     }
 
     /**
-     * コーチのトークンをセットした Client を返す。access_token の期限が近ければ refresh_token で更新して保存する。
+     * コーチのトークンで Calendar API を呼ぶ。トークンの期限切れなら refresh_token で更新してから 1 回だけ呼び直す。
+     *
+     * @template T
+     *
+     * @param Closure(Calendar): T $request
+     *
+     * @return T
+     *
+     * @throws GoogleCalendarException トークンを更新できなかった
+     * @throws GoogleServiceException API がエラーを返した(更新後の再実行を含む)
      */
-    private function authorizedClient(GoogleCalendarCredential $credential): Client
+    private function callApi(GoogleCalendarCredential $credential, Closure $request): mixed
     {
-        $client = $this->makeClient();
-
+        $refreshed = false;
         if ($credential->token_expires_at->lessThanOrEqualTo(now()->addSeconds(self::REFRESH_MARGIN_SECONDS))) {
-            $this->refresh($client, $credential);
+            $this->refresh($credential);
+            $refreshed = true;
         }
 
+        try {
+            return $request($this->calendarFor($credential));
+        } catch (GoogleServiceException $e) {
+            // 保存済みの期限より前に失効していた。更新した直後の 401 は、もう一度更新しても直らないので呼び直さない
+            if ($e->getCode() !== 401 || $refreshed) {
+                throw $e;
+            }
+        }
+
+        $this->refresh($credential);
+
+        return $request($this->calendarFor($credential));
+    }
+
+    private function calendarFor(GoogleCalendarCredential $credential): Calendar
+    {
+        $client = $this->makeClient();
         $client->setAccessToken([
             'access_token' => $credential->access_token,
             'refresh_token' => $credential->refresh_token,
@@ -222,13 +247,13 @@ final class GoogleApiCalendarClient implements GoogleCalendarClient
             'created' => now()->getTimestamp(),
         ]);
 
-        return $client;
+        return new Calendar($client);
     }
 
-    private function refresh(Client $client, GoogleCalendarCredential $credential): void
+    private function refresh(GoogleCalendarCredential $credential): void
     {
         try {
-            $token = $client->fetchAccessTokenWithRefreshToken($credential->refresh_token);
+            $token = $this->makeClient()->fetchAccessTokenWithRefreshToken($credential->refresh_token);
         } catch (Throwable $e) {
             throw new GoogleCalendarException('Google のアクセストークンを更新できませんでした。', 0, $e);
         }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\GoogleCalendar;
 
 use App\Exceptions\GoogleCalendar\GoogleCalendarException;
+use App\Exceptions\GoogleCalendar\GoogleOAuthException;
 use App\Models\GoogleCalendarCredential;
 use Carbon\CarbonInterface;
 
@@ -16,7 +17,7 @@ use Carbon\CarbonInterface;
  * - fake: FakeGoogleCalendarClient(外部通信なし。ローカルでの動作確認とテスト用)
  *
  * 予定の操作はすべてコーチのプライマリカレンダーが対象。access_token の期限が切れていれば実装側で
- * refresh_token を使って更新し、新しいトークンを $credential に保存する。
+ * refresh_token を使って更新し(新しいトークンは $credential に保存)、API を呼び直す。
  * 失敗はすべて GoogleCalendarException として投げる(フォールバックは呼び出し側の責務)。
  */
 interface GoogleCalendarClient
@@ -30,6 +31,7 @@ interface GoogleCalendarClient
      * callback で受け取った認可コードをトークンに引き換える。ID トークンを検証し、連携したアカウントを特定する。
      *
      * @throws GoogleCalendarException
+     * @throws GoogleOAuthException refresh_token が返されなかった(400)
      */
     public function exchangeCode(string $code): GoogleCalendarToken;
 

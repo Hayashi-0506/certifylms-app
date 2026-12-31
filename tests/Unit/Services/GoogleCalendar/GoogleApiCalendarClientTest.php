@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Services\GoogleCalendar;
 
 use App\Exceptions\GoogleCalendar\GoogleCalendarException;
+use App\Exceptions\GoogleCalendar\GoogleOAuthException;
 use App\Models\GoogleCalendarCredential;
 use App\Services\GoogleCalendar\GoogleApiCalendarClient;
 use App\Services\GoogleCalendar\GoogleCalendarEvent;
@@ -111,6 +112,23 @@ class GoogleApiCalendarClientTest extends TestCase
         $this->client->exchangeCode('code');
     }
 
+    public function test_exchange_code_throws_400_when_refresh_token_is_missing(): void
+    {
+        $this->mock->append($this->googleResponse([
+            'access_token' => 'at',
+            'expires_in' => 3599,
+            'id_token' => 'x.y.z',
+            'scope' => 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy',
+        ]));
+
+        try {
+            $this->client->exchangeCode('code');
+            $this->fail('GoogleOAuthException が投げられるはず');
+        } catch (GoogleOAuthException $e) {
+            $this->assertSame(400, $e->getStatusCode());
+        }
+    }
+
     public function test_busy_intervals_parses_freebusy_response(): void
     {
         $credential = GoogleCalendarCredential::factory()->create(['access_token' => 'valid-token']);
@@ -180,6 +198,65 @@ class GoogleApiCalendarClientTest extends TestCase
             $this->fail('GoogleCalendarException が投げられるはず');
         } catch (GoogleCalendarException) {
             $this->assertSame('old-token', $credential->fresh()->access_token);
+        }
+    }
+
+    private function unauthorized(): Response
+    {
+        return $this->googleResponse(['error' => ['code' => 401, 'message' => 'Invalid Credentials']], 401);
+    }
+
+    public function test_api_is_retried_once_after_refresh_when_google_returns_401(): void
+    {
+        // 保存済みの期限は残っているが、Google 側では失効している
+        $credential = GoogleCalendarCredential::factory()->create([
+            'access_token' => 'old-token',
+            'refresh_token' => 'refresh-token',
+        ]);
+        $this->mock->append(
+            $this->unauthorized(),
+            $this->googleResponse(['access_token' => 'new-token', 'expires_in' => 3599, 'token_type' => 'Bearer']),
+            new Response(204),
+        );
+
+        $this->client->deleteEvent($credential, 'evt');
+
+        $this->assertCount(3, $this->history);
+        $this->assertSame('Bearer old-token', $this->history[0]['request']->getHeaderLine('Authorization'));
+        $this->assertStringContainsString('oauth2.googleapis.com/token', (string) $this->history[1]['request']->getUri());
+        $this->assertSame('DELETE', $this->history[2]['request']->getMethod());
+        $this->assertSame('Bearer new-token', $this->history[2]['request']->getHeaderLine('Authorization'));
+        $this->assertSame('new-token', $credential->fresh()->access_token);
+    }
+
+    public function test_api_is_not_retried_when_refresh_after_401_fails(): void
+    {
+        $credential = GoogleCalendarCredential::factory()->create(['access_token' => 'old-token']);
+        $this->mock->append($this->unauthorized(), $this->googleResponse(['error' => 'invalid_grant'], 400));
+
+        try {
+            $this->client->deleteEvent($credential, 'evt');
+            $this->fail('GoogleCalendarException が投げられるはず');
+        } catch (GoogleCalendarException) {
+            $this->assertCount(2, $this->history);
+            $this->assertSame('old-token', $credential->fresh()->access_token);
+        }
+    }
+
+    public function test_api_is_retried_only_once(): void
+    {
+        $credential = GoogleCalendarCredential::factory()->create();
+        $this->mock->append(
+            $this->unauthorized(),
+            $this->googleResponse(['access_token' => 'new-token', 'expires_in' => 3599, 'token_type' => 'Bearer']),
+            $this->unauthorized(),
+        );
+
+        try {
+            $this->client->deleteEvent($credential, 'evt');
+            $this->fail('GoogleCalendarException が投げられるはず');
+        } catch (GoogleCalendarException) {
+            $this->assertCount(3, $this->history);
         }
     }
 

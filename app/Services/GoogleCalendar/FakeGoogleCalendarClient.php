@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\GoogleCalendar;
 
 use App\Exceptions\GoogleCalendar\GoogleCalendarException;
+use App\Exceptions\GoogleCalendar\GoogleOAuthException;
 use App\Models\GoogleCalendarCredential;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -26,6 +27,9 @@ final class FakeGoogleCalendarClient implements GoogleCalendarClient
 
     /** 例外を投げさせる(Google 障害の再現) */
     public bool $failing = false;
+
+    /** 認可コードの引き換えで refresh_token を返さない */
+    public bool $withoutRefreshToken = false;
 
     /** @var array<string, list<array{start: CarbonInterface, end: CarbonInterface}>>|null user_id ごとの予定。null なら を使う */
     public ?array $busy = null;
@@ -62,6 +66,9 @@ final class FakeGoogleCalendarClient implements GoogleCalendarClient
         $this->throwIfFailing();
         if ($code !== self::VALID_CODE) {
             throw new GoogleCalendarException('認可コードが不正です。');
+        }
+        if ($this->withoutRefreshToken) {
+            throw GoogleOAuthException::missingRefreshToken();
         }
 
         return new GoogleCalendarToken(
