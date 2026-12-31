@@ -139,9 +139,10 @@ Route::middleware(['auth', 'role:student', 'active-learning'])->group(function (
 
 // ============================================================
 // コーチメモ(担当コーチ / 管理者のみ。受講生は閲覧含めすべて拒否)
-// 一覧・追加フォームは受講登録詳細画面(enrollments.show)に組み込み済。担当範囲・作成者の判定は EnrollmentNotePolicy。
+// 一覧・追加フォームは受講登録詳細画面(enrollments.show)に組み込み済。
+// ロール・担当範囲・作成者の判定は EnrollmentNotePolicy で完結するため、role middleware は掛けない。
 // ============================================================
-Route::middleware(['auth', 'role:admin,coach'])->group(function () {
+Route::middleware('auth')->group(function () {
     Route::post('enrollments/{enrollment}/notes', [EnrollmentNoteController::class, 'store'])
         ->name('enrollments.notes.store');
     Route::get('enrollment-notes/{note}/edit', [EnrollmentNoteController::class, 'edit'])

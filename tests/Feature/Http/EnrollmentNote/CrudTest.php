@@ -43,6 +43,7 @@ class CrudTest extends TestCase
         $enrollment = $this->enrollmentAssignedTo([]);
 
         $this->actingAs($admin)
+            ->from(route('enrollments.show', $enrollment))
             ->post(route('enrollments.notes.store', $enrollment), ['body' => '運営メモ'])
             ->assertRedirect(route('enrollments.show', $enrollment));
 
@@ -106,11 +107,19 @@ class CrudTest extends TestCase
             ->assertSee(route('enrollment-notes.update', $note), false);
 
         $this->actingAs($coach)
+            ->from(route('enrollment-notes.edit', $note))
             ->patch(route('enrollment-notes.update', $note), ['body' => '更新後'])
-            ->assertRedirect(route('enrollments.show', $enrollment))
+            ->assertRedirect(route('enrollment-notes.edit', $note))
             ->assertSessionHas('success', 'メモを更新しました。');
 
         $this->assertSame('更新後', $note->refresh()->body);
+
+        // 戻り先の編集ページで、更新後の本文と完了メッセージを確認できる
+        $this->actingAs($coach)
+            ->get(route('enrollment-notes.edit', $note))
+            ->assertOk()
+            ->assertSee('メモを更新しました。')
+            ->assertSee('更新後');
     }
 
     public function test_update_rejects_invalid_body(): void
@@ -140,8 +149,9 @@ class CrudTest extends TestCase
             ->assertOk();
 
         $this->actingAs($admin)
+            ->from(route('enrollment-notes.edit', $note))
             ->patch(route('enrollment-notes.update', $note), ['body' => '不適切な記述を是正'])
-            ->assertRedirect(route('enrollments.show', $enrollment));
+            ->assertRedirect(route('enrollment-notes.edit', $note));
 
         $note->refresh();
         $this->assertSame('不適切な記述を是正', $note->body);
@@ -155,6 +165,7 @@ class CrudTest extends TestCase
         $note = EnrollmentNote::factory()->forEnrollment($enrollment)->byAuthor($coach)->create();
 
         $this->actingAs($coach)
+            ->from(route('enrollments.show', $enrollment))
             ->delete(route('enrollment-notes.destroy', $note))
             ->assertRedirect(route('enrollments.show', $enrollment))
             ->assertSessionHas('success', 'メモを削除しました。');
@@ -170,6 +181,7 @@ class CrudTest extends TestCase
         $note = EnrollmentNote::factory()->forEnrollment($enrollment)->byAuthor($coach)->create();
 
         $this->actingAs($admin)
+            ->from(route('enrollments.show', $enrollment))
             ->delete(route('enrollment-notes.destroy', $note))
             ->assertRedirect(route('enrollments.show', $enrollment));
 

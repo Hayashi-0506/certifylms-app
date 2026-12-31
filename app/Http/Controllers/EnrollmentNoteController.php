@@ -15,8 +15,8 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\View\View;
 
 /**
- * コーチメモ Controller(担当コーチ / 管理者のみ)。
- * 一覧と追加フォームは受講登録詳細画面(enrollments.show)に組み込まれているため、操作後はそこへ戻す。
+ * コーチメモ Controller(担当コーチ / 管理者のみ。認可は EnrollmentNotePolicy で完結)。
+ * 操作後は直前の画面へ戻す(追加・削除 = 受講登録詳細、更新 = 編集ページ)。
  */
 class EnrollmentNoteController extends Controller
 {
@@ -24,9 +24,7 @@ class EnrollmentNoteController extends Controller
     {
         $action($enrollment, $request->user(), $request->validated());
 
-        return redirect()
-            ->route('enrollments.show', $enrollment)
-            ->with('success', 'メモを追加しました。');
+        return back()->with('success', 'メモを追加しました。');
     }
 
     public function edit(EnrollmentNote $note): View
@@ -42,20 +40,15 @@ class EnrollmentNoteController extends Controller
     {
         $action($note, $request->validated());
 
-        return redirect()
-            ->route('enrollments.show', $note->enrollment_id)
-            ->with('success', 'メモを更新しました。');
+        return back()->with('success', 'メモを更新しました。');
     }
 
     public function destroy(EnrollmentNote $note, DestroyAction $action): RedirectResponse
     {
         $this->authorize('delete', $note);
 
-        $enrollmentId = $note->enrollment_id;
         $action($note);
 
-        return redirect()
-            ->route('enrollments.show', $enrollmentId)
-            ->with('success', 'メモを削除しました。');
+        return back()->with('success', 'メモを削除しました。');
     }
 }

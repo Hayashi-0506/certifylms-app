@@ -9,16 +9,18 @@ use App\Models\Enrollment;
 use App\Models\EnrollmentNote;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Route;
 use Tests\Support\EnrollmentNoteTestHelpers;
 use Tests\TestCase;
 
 /**
- * コーチメモ操作のアクセス制御を検証する。
+ * コーチメモ操作のアクセス制御を検証する。role middleware は無く、EnrollmentNotePolicy だけで拒否される。
  *
  * - 受講生: 本人の受講登録でも全操作 403
  * - コーチ: 担当外の受講登録への追加 403、他コーチ / 管理者のメモの編集・削除 403、担当を外れた後は自分のメモも 403
  * - 親の受講登録が削除済: 追加 404、編集・削除 403
  * - 未ログイン: ログイン画面へ
+ * - 入力が不正でも、権限がなければ入力エラーではなく 403(認可がバリデーションより先)
  */
 class AccessTest extends TestCase
 {
@@ -50,6 +52,43 @@ class AccessTest extends TestCase
             ->assertForbidden();
 
         $this->assertDatabaseCount('enrollment_notes', 0);
+    }
+
+    public function test_unassigned_coach_cannot_modify_notes(): void
+    {
+        $author = $this->makeCoach();
+        $enrollment = $this->enrollmentAssignedTo([$author]);
+        $note = EnrollmentNote::factory()->forEnrollment($enrollment)->byAuthor($author)->create();
+        $unassigned = $this->makeCoach();
+
+        $this->actingAs($unassigned)->get(route('enrollment-notes.edit', $note))->assertForbidden();
+        $this->actingAs($unassigned)->patch(route('enrollment-notes.update', $note), ['body' => '改ざん'])->assertForbidden();
+        $this->actingAs($unassigned)->delete(route('enrollment-notes.destroy', $note))->assertForbidden();
+
+        $this->assertDatabaseHas('enrollment_notes', ['id' => $note->id, 'body' => $note->body]);
+    }
+
+    public function test_authorization_runs_before_validation(): void
+    {
+        $student = User::factory()->student()->inProgress()->create();
+        $author = $this->makeCoach();
+        $enrollment = $this->enrollmentAssignedTo([$author], $student);
+        $note = EnrollmentNote::factory()->forEnrollment($enrollment)->byAuthor($author)->create();
+
+        foreach ([$student, $this->makeCoach()] as $user) {
+            $this->actingAs($user)->post(route('enrollments.notes.store', $enrollment), ['body' => ''])->assertForbidden();
+            $this->actingAs($user)->patch(route('enrollment-notes.update', $note), ['body' => ''])->assertForbidden();
+        }
+    }
+
+    public function test_note_routes_do_not_use_role_middleware(): void
+    {
+        foreach (['enrollments.notes.store', 'enrollment-notes.edit', 'enrollment-notes.update', 'enrollment-notes.destroy'] as $name) {
+            $middleware = Route::getRoutes()->getByName($name)->gatherMiddleware();
+
+            $this->assertContains('auth', $middleware);
+            $this->assertEmpty(preg_grep('/^role:/', $middleware), "{$name} の認可は Policy で完結させる");
+        }
     }
 
     public function test_coach_cannot_modify_notes_written_by_others(): void
