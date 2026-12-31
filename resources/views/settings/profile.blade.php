@@ -1,20 +1,23 @@
 {{--
-    プロフィール設定画面。タブ切替で「プロフィール / パスワード」の各 partial を出し分けるホスト。
+    プロフィール設定画面。タブ切替で「プロフィール / パスワード / 面談設定（コーチのみ）」の各 partial を出し分けるホスト。
     構成: パンくず → ヘッダ（タイトル + ロール / ステータスバッジ）→ タブ → 選択中タブの内容（_partials を @include）。
-    タブは ?tab= のクエリで切替（不正値はプロフィールに丸める）。JS なし。
+    タブは ?tab= のクエリで切替（不正値はプロフィールに丸める）。
+    JS は面談設定タブの週間カレンダーのみ（/settings/availability と同じスクリプト）。
 --}}
 @extends('layouts.app')
 
 @section('title', 'プロフィール設定')
 
 @php
-    $allowedTabs = ['profile', 'password'];
-    $activeTab = request()->query('tab', 'profile');
-    if (! in_array($activeTab, $allowedTabs, true)) {
-        $activeTab = 'profile';
+    $tabs = ['profile' => 'プロフィール', 'password' => 'パスワード'];
+    if ($user->role === \App\Enums\UserRole::Coach) {
+        $tabs['meeting'] = '面談設定';
     }
 
-    $tabs = ['profile' => 'プロフィール', 'password' => 'パスワード'];
+    $activeTab = request()->query('tab', 'profile');
+    if (! in_array($activeTab, array_keys($tabs), true)) {
+        $activeTab = 'profile';
+    }
 @endphp
 
 @section('content')
@@ -49,6 +52,14 @@
             @include('settings._partials.tab-profile', ['user' => $user])
         @elseif ($activeTab === 'password')
             @include('settings._partials.tab-password')
+        @elseif ($activeTab === 'meeting')
+            @include('settings._partials.tab-meeting', ['user' => $user, 'availabilities' => $availabilities])
         @endif
     </div>
 @endsection
+
+@if ($activeTab === 'meeting')
+    @push('scripts')
+        @vite('resources/js/settings-profile/availability-calendar.js')
+    @endpush
+@endif

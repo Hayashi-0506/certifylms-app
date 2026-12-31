@@ -4,29 +4,53 @@ declare(strict_types=1);
 
 namespace App\UseCases\GoogleCalendar;
 
+use App\Exceptions\GoogleCalendar\GoogleCalendarConnectFailedException;
 use App\Exceptions\GoogleCalendar\GoogleCalendarException;
+use App\Exceptions\GoogleCalendar\GoogleOAuthException;
 use App\Models\GoogleCalendarCredential;
 use App\Models\User;
 use App\Services\GoogleCalendar\GoogleCalendarClient;
+use App\Services\GoogleCalendar\GoogleOAuthState;
 
 /**
- * Google の同意画面から戻ってきた認可コードをトークンに引き換え、コーチの連携情報として保存するユースケース。
+ * Google の同意画面から戻ってきたコーチの連携を完了するユースケース。戻り先のパスを返す。
+ *
+ * 1. state を検証する(LMS が発行した値で、coach_id がログイン中のコーチと一致するか)
+ * 2. 認可コードをトークンに引き換え、連携情報として保存する
  *
  * 1 コーチ 1 連携。すでに連携情報がある場合(別アカウントでの連携し直し等)は上書きする。
- * state の照合(本人が始めた連携か)は Controller で完了済みの前提。
  */
 final class ConnectAction
 {
     public function __construct(private readonly GoogleCalendarClient $client) {}
 
     /**
-     * @throws GoogleCalendarException
+     * @param mixed $state callback のクエリ state(未検証)
+     * @param mixed $code callback のクエリ code(未検証)。同意画面でキャンセルされた場合は付かない
+     *
+     * @throws GoogleOAuthException state 不一致・refresh_token なし(400)
+     * @throws GoogleCalendarConnectFailedException キャンセル・認可コード不正・Google 障害
      */
-    public function __invoke(User $coach, string $code): GoogleCalendarCredential
+    public function __invoke(User $coach, mixed $state, mixed $code): string
     {
-        $token = $this->client->exchangeCode($code);
+        $verified = GoogleOAuthState::fromJson($state);
+        if ($verified === null || $verified->coachId !== $coach->id) {
+            throw GoogleOAuthException::stateMismatch();
+        }
 
-        return GoogleCalendarCredential::query()->updateOrCreate(
+        if (! is_string($code) || $code === '') {
+            throw GoogleCalendarConnectFailedException::cancelled($verified->redirectPath);
+        }
+
+        try {
+            $token = $this->client->exchangeCode($code);
+        } catch (GoogleCalendarException $e) {
+            report($e);
+
+            throw GoogleCalendarConnectFailedException::exchangeFailed($verified->redirectPath, $e);
+        }
+
+        GoogleCalendarCredential::query()->updateOrCreate(
             ['user_id' => $coach->id],
             [
                 'calendar_id' => $token->calendarId,
@@ -36,5 +60,7 @@ final class ConnectAction
                 'connected_at' => now(),
             ],
         );
+
+        return $verified->redirectPath;
     }
 }

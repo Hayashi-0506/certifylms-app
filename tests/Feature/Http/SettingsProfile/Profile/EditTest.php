@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Http\SettingsProfile\Profile;
 
+use App\Models\CoachAvailability;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -83,6 +84,33 @@ class EditTest extends TestCase
         $response->assertOk();
         $response->assertSee('name="current_password"', false);
         $response->assertDontSee('name="bio"', false);
+    }
+
+    public function test_coach_sees_meeting_tab(): void
+    {
+        $coach = User::factory()->coach()->inProgress()->create();
+        CoachAvailability::factory()->forCoach($coach)->onDay(1)->create(['start_time' => '13:00:00', 'end_time' => '15:00:00']);
+
+        $response = $this->actingAs($coach)->get(route('settings.profile.edit', ['tab' => 'meeting']));
+
+        $response->assertOk();
+        $response->assertSee('Googleカレンダー連携');
+        $response->assertSee('月曜日 13:00〜15:00 の時間枠を編集');
+        $response->assertSee('availability-calendar');
+        $response->assertDontSee('name="bio"', false);
+    }
+
+    #[DataProvider('nonCoachProvider')]
+    public function test_non_coach_does_not_see_meeting_tab(string $state): void
+    {
+        $user = $this->makeUser($state);
+
+        $response = $this->actingAs($user)->get(route('settings.profile.edit', ['tab' => 'meeting']));
+
+        $response->assertOk();
+        $response->assertDontSee('tab=meeting');
+        $response->assertDontSee('Googleカレンダー連携');
+        $response->assertSee('name="bio"', false);
     }
 
     public function test_guest_is_redirected_to_login(): void
