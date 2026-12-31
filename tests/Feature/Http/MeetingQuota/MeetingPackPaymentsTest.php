@@ -65,20 +65,28 @@ class MeetingPackPaymentsTest extends TestCase
         $this->assertCount(20, $response->viewData('plan')->payments);
     }
 
-    public function test_deleting_pack_keeps_purchase_records(): void
+    public function test_pack_with_payments_cannot_be_deleted(): void
     {
         $admin = User::factory()->admin()->inProgress()->create();
-        $pack = MeetingPack::factory()->archived()->withCount(5)->withPrice(12000)->create(['name' => '旧パック']);
+        $pack = MeetingPack::factory()->archived()->create();
         $payment = Payment::factory()->forPack($pack)->succeeded()->create();
 
-        $this->actingAs($admin)->delete(route('admin.meeting-packs.destroy', $pack))->assertRedirect(route('admin.meeting-packs.index'));
+        // 論理削除した購入記録しか残っていなくても、面談パックは削除できない
+        foreach ([false, true] as $softDeleted) {
+            if ($softDeleted) {
+                $payment->delete();
+            }
 
-        $payment->refresh();
-        $this->assertModelMissing($pack);
-        $this->assertNull($payment->meeting_pack_id);
-        $this->assertSame('旧パック', $payment->meeting_pack_name);
-        $this->assertSame(12000, $payment->amount);
-        $this->assertSame(5, $payment->quantity);
+            $this->actingAs($admin)
+                ->from(route('admin.meeting-packs.show', $pack))
+                ->delete(route('admin.meeting-packs.destroy', $pack))
+                ->assertRedirect(route('admin.meeting-packs.show', $pack))
+                ->assertSessionHas('error', 'この面談パックは購入記録があるため削除できません。');
+
+            $this->assertModelExists($pack);
+        }
+
+        $this->assertSoftDeleted($payment);
     }
 
     public function test_seeder_creates_payments_in_each_status_and_credits_only_succeeded(): void

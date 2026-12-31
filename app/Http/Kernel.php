@@ -18,6 +18,7 @@ use App\Http\Middleware\TrimStrings;
 use App\Http\Middleware\TrustProxies;
 use App\Http\Middleware\ValidateSignature;
 use App\Http\Middleware\VerifyCsrfToken;
+use App\Http\Middleware\VerifyStripeSignature;
 use Illuminate\Auth\Middleware\AuthenticateWithBasicAuth;
 use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Auth\Middleware\EnsureEmailIsVerified;
@@ -103,6 +104,7 @@ class Kernel extends HttpKernel
         'role' => EnsureUserRole::class,
         'signed' => ValidateSignature::class,
         'start-learning-session' => StartLearningSession::class,
+        'stripe.signature' => VerifyStripeSignature::class,
         'throttle' => ThrottleRequests::class,
         'verified' => EnsureEmailIsVerified::class,
     ];

@@ -7,7 +7,7 @@ namespace App\Services\Stripe;
 /**
  * Stripe API への窓口。driver(config('services.stripe.driver'))で実際の Stripe / fake を切り替える。
  *
- * Webhook の署名検証は API 通信を伴わないため、ここには含めず StripeWebhookVerifier が受け持つ。
+ * Webhook の署名検証は API 通信を伴わないため、ここには含めず VerifyStripeSignature(Middleware)が受け持つ。
  */
 interface StripeGateway
 {
@@ -33,11 +33,4 @@ interface StripeGateway
         string $cancelUrl,
         int $expiresAt,
     ): StripeCheckoutSession;
-
-    /**
-     * Checkout Session の最新状態を取得する。
-     *
-     * @throws StripeException
-     */
-    public function retrieveCheckoutSession(string $sessionId): StripeCheckoutSession;
 }

@@ -14,7 +14,6 @@ use App\Services\GoogleCalendar\GoogleCalendarSyncService;
 use App\Services\Stripe\FakeStripeGateway;
 use App\Services\Stripe\StripeApiGateway;
 use App\Services\Stripe\StripeGateway;
-use App\Services\Stripe\StripeWebhookVerifier;
 use App\View\Composers\EnrollmentSwitcherComposer;
 use App\View\Composers\NotificationBadgeComposer;
 use App\View\Composers\SectionPageMetaComposer;
@@ -72,12 +71,6 @@ class AppServiceProvider extends ServiceProvider
 
             return new StripeApiGateway(secretKey: $config['secret'] ?? null);
         });
-
-        // Webhook の署名検証は driver によらず常に行う(fake でも署名シークレットが必要)
-        $this->app->bind(StripeWebhookVerifier::class, fn () => new StripeWebhookVerifier(
-            secret: config('services.stripe.webhook_secret'),
-            tolerance: (int) config('services.stripe.webhook_tolerance', 300),
-        ));
     }
 
     public function boot(): void

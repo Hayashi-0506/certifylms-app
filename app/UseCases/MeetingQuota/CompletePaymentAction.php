@@ -15,10 +15,11 @@ use Illuminate\Support\Facades\Log;
 /**
  * Stripe で決済が完了した購入を「完了」にし、購入した回数だけ残面談回数を加算するユースケース。
  *
- * Stripe からの通知(Webhook)と、決済完了画面での状態確認の両方から呼ばれる。どちらが先に来ても、
- * 何度呼ばれても、加算は 1 回だけになるようにする。
+ * Stripe からの通知(Webhook)の受信時だけに呼ばれる。同じ通知が何度届いても、加算は 1 回だけになるようにする。
  *
- * - Payment の行を lockForUpdate してから状態を見る。決済待ち(pending)のときだけ処理し、それ以外は何もしない
+ * - stripe_checkout_session_id で Payment の行を lockForUpdate してから状態を見る。すでに完了なら何もしない
+ * - 失敗(failed)からも完了にする。カードを拒否されると payment_intent.payment_failed で失敗になるが、
+ *   決済画面は有効期限まで開いたままで、同じ画面で別のカードを使って支払えるため
  * - Stripe 側の金額・通貨・参照 ID が購入時の控えと一致しないときは加算しない(改ざん・取り違えの防止)
  * - 加算は MeetingQuotaTransaction(type = purchased、related_payment_id 付き)を 1 件作る
  */
@@ -39,7 +40,15 @@ final class CompletePaymentAction
                 ->lockForUpdate()
                 ->first();
 
-            if ($payment === null || $payment->status !== PaymentStatus::Pending) {
+            if ($payment === null) {
+                Log::channel('stripe')->warning('本アプリの購入記録にない Checkout Session の完了通知を受け取りました。', [
+                    'session_id' => $session->id,
+                ]);
+
+                return false;
+            }
+
+            if (! in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed], true)) {
                 return false;
             }
 
@@ -60,8 +69,9 @@ final class CompletePaymentAction
 
             $payment->forceFill([
                 'status' => PaymentStatus::Succeeded,
-                'stripe_payment_intent_id' => $session->paymentIntentId ?? $payment->stripe_payment_intent_id,
+                'stripe_payment_intent_id' => $session->paymentIntentId,
                 'paid_at' => $now,
+                'failed_at' => null,
             ])->save();
 
             MeetingQuotaTransaction::create([

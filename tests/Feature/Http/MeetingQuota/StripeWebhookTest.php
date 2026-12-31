@@ -10,10 +10,10 @@ use App\Http\Middleware\VerifyCsrfToken;
 use App\Models\MeetingPack;
 use App\Models\MeetingQuotaTransaction;
 use App\Models\Payment;
-use App\Models\StripeWebhookEvent;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\StripeTestHelpers;
 use Tests\TestCase;
 
@@ -22,8 +22,9 @@ use Tests\TestCase;
  *
  * - 署名を検証できない通知(署名なし・改ざん・別のシークレット・古いタイムスタンプ・シークレット未設定)は 400 で拒否し、何も変えない
  * - 決済完了の通知で、購入した回数だけ残面談回数を加算する
- * - 同じ通知の再送・別の通知で同じ決済が届いても、加算は 1 回だけ
- * - 期限切れ / 決済失敗の通知では購入を失敗にし、残数は変えない
+ * - 同じ通知が何度届いても、加算は 1 回だけ
+ * - 期限切れ / カードの拒否の通知では購入を失敗にし、残数は変えない
+ * - カードを拒否された後、同じ決済画面で支払えたときは、失敗から完了に変えて加算する
  * - 想定外の通知(対象外のイベント・本アプリにない決済)は 200 で受け流す
  */
 class StripeWebhookTest extends TestCase
@@ -50,6 +51,7 @@ class StripeWebhookTest extends TestCase
         $this->assertSame('webhooks/stripe', $route->uri());
         $this->assertSame(['POST'], $route->methods());
         $this->assertNotContains('auth', $route->gatherMiddleware());
+        $this->assertContains('stripe.signature', $route->gatherMiddleware());
         $this->assertContains(VerifyCsrfToken::class, $route->excludedMiddleware());
     }
 
@@ -65,7 +67,7 @@ class StripeWebhookTest extends TestCase
 
         $payment->refresh();
         $this->assertSame(PaymentStatus::Succeeded, $payment->status);
-        $this->assertSame('pi_test_123', $payment->stripe_payment_intent_id);
+        $this->assertSame('pi_test_'.$payment->id, $payment->stripe_payment_intent_id);
         $this->assertNotNull($payment->paid_at);
         $this->assertSame($before + 5, $this->remaining($student));
 
@@ -74,8 +76,6 @@ class StripeWebhookTest extends TestCase
         $this->assertSame(5, $tx->amount);
         $this->assertSame($payment->id, $tx->related_payment_id);
         $this->assertSame($student->id, $tx->user_id);
-
-        $this->assertDatabaseHas('stripe_webhook_events', ['stripe_event_id' => 'evt_completed_1', 'type' => 'checkout.session.completed']);
     }
 
     public function test_redelivered_event_does_not_add_quota_twice(): void
@@ -85,39 +85,10 @@ class StripeWebhookTest extends TestCase
         $event = $this->checkoutSessionEvent($payment, eventId: 'evt_dup');
 
         $this->postStripeWebhook($event)->assertOk()->assertJson(['outcome' => 'processed']);
-        $this->postStripeWebhook($event)->assertOk()->assertJson(['outcome' => 'duplicate']);
-        $this->postStripeWebhook($event)->assertOk()->assertJson(['outcome' => 'duplicate']);
+        $this->postStripeWebhook($event)->assertOk()->assertJson(['outcome' => 'ignored']);
+        $this->postStripeWebhook($event)->assertOk()->assertJson(['outcome' => 'ignored']);
 
         $this->assertSame($before + 5, $this->remaining($payment->user));
-        $this->assertSame(1, MeetingQuotaTransaction::query()->count());
-        $this->assertSame(1, StripeWebhookEvent::query()->count());
-    }
-
-    public function test_different_events_for_same_payment_add_quota_only_once(): void
-    {
-        $payment = $this->pendingPayment(5);
-        $before = $this->remaining($payment->user);
-
-        $this->postStripeWebhook($this->checkoutSessionEvent($payment, 'checkout.session.completed'))->assertOk();
-        $this->postStripeWebhook($this->checkoutSessionEvent($payment, 'checkout.session.async_payment_succeeded'))
-            ->assertOk()
-            ->assertJson(['outcome' => 'ignored']);
-
-        $this->assertSame($before + 5, $this->remaining($payment->user));
-        $this->assertSame(1, MeetingQuotaTransaction::query()->count());
-    }
-
-    public function test_webhook_after_success_page_does_not_add_quota_twice(): void
-    {
-        $this->withoutVite();
-        $payment = $this->pendingPayment(5);
-        $student = $payment->user;
-        $before = $this->remaining($student);
-
-        $this->actingAs($student)->get(route('meeting-quota.success', ['session_id' => $payment->stripe_checkout_session_id]))->assertOk();
-        $this->postStripeWebhook($this->checkoutSessionEvent($payment))->assertOk()->assertJson(['outcome' => 'ignored']);
-
-        $this->assertSame($before + 5, $this->remaining($student));
         $this->assertSame(1, MeetingQuotaTransaction::query()->count());
     }
 
@@ -147,10 +118,9 @@ class StripeWebhookTest extends TestCase
     }
 
     /**
-     * @dataProvider tamperedSessions
-     *
      * @param array<string, mixed> $overrides
      */
+    #[DataProvider('tamperedSessions')]
     public function test_mismatched_payment_details_do_not_add_quota(array $overrides): void
     {
         $payment = $this->pendingPayment(5, 12000);
@@ -170,51 +140,83 @@ class StripeWebhookTest extends TestCase
     {
         return [
             'expired' => ['checkout.session.expired'],
-            'async payment failed' => ['checkout.session.async_payment_failed'],
+            'card declined' => ['payment_intent.payment_failed'],
         ];
     }
 
-    /**
-     * @dataProvider failureEvents
-     */
+    #[DataProvider('failureEvents')]
     public function test_failure_events_mark_payment_failed_without_changing_quota(string $type): void
     {
         $payment = $this->pendingPayment();
         $before = $this->remaining($payment->user);
 
-        $this->postStripeWebhook($this->checkoutSessionEvent($payment, $type, ['status' => 'expired', 'payment_status' => 'unpaid']))
-            ->assertOk()
-            ->assertJson(['outcome' => 'processed']);
+        $this->postStripeWebhook($this->failureEvent($payment, $type))->assertOk()->assertJson(['outcome' => 'processed']);
 
         $payment->refresh();
         $this->assertSame(PaymentStatus::Failed, $payment->status);
         $this->assertNotNull($payment->failed_at);
+        $this->assertNull($payment->stripe_payment_intent_id);
         $this->assertSame($before, $this->remaining($payment->user));
         $this->assertSame(0, MeetingQuotaTransaction::query()->count());
+
+        // 再送・2 回目の拒否では何も変わらない
+        $this->postStripeWebhook($this->failureEvent($payment, $type))->assertOk()->assertJson(['outcome' => 'ignored']);
+        $this->assertSame(PaymentStatus::Failed, $payment->refresh()->status);
     }
 
-    public function test_late_failure_event_does_not_revert_succeeded_payment(): void
+    #[DataProvider('failureEvents')]
+    public function test_late_failure_event_does_not_revert_succeeded_payment(string $type): void
     {
         $payment = $this->pendingPayment(5);
         $before = $this->remaining($payment->user);
 
         $this->postStripeWebhook($this->checkoutSessionEvent($payment))->assertOk();
-        $this->postStripeWebhook($this->checkoutSessionEvent($payment, 'checkout.session.expired'))->assertOk()->assertJson(['outcome' => 'ignored']);
+        $this->postStripeWebhook($this->failureEvent($payment, $type))->assertOk()->assertJson(['outcome' => 'ignored']);
 
         $this->assertSame(PaymentStatus::Succeeded, $payment->refresh()->status);
         $this->assertSame($before + 5, $this->remaining($payment->user));
     }
 
-    public function test_failed_payment_is_not_credited_by_later_completed_event(): void
+    public function test_payment_succeeds_with_another_card_after_decline(): void
     {
         $payment = $this->pendingPayment(5);
         $before = $this->remaining($payment->user);
 
-        $this->postStripeWebhook($this->checkoutSessionEvent($payment, 'checkout.session.expired'))->assertOk();
-        $this->postStripeWebhook($this->checkoutSessionEvent($payment))->assertOk()->assertJson(['outcome' => 'ignored']);
-
+        $this->postStripeWebhook($this->paymentFailedEvent($payment))->assertOk();
         $this->assertSame(PaymentStatus::Failed, $payment->refresh()->status);
-        $this->assertSame($before, $this->remaining($payment->user));
+
+        $completed = $this->checkoutSessionEvent($payment);
+        $this->postStripeWebhook($completed)->assertOk()->assertJson(['outcome' => 'processed']);
+        $this->postStripeWebhook($completed)->assertOk()->assertJson(['outcome' => 'ignored']);
+
+        $payment->refresh();
+        $this->assertSame(PaymentStatus::Succeeded, $payment->status);
+        $this->assertNotNull($payment->paid_at);
+        $this->assertNull($payment->failed_at);
+        $this->assertSame($before + 5, $this->remaining($payment->user));
+        $this->assertSame(1, MeetingQuotaTransaction::query()->count());
+    }
+
+    public function test_events_outside_the_three_supported_types_are_ignored(): void
+    {
+        $payment = $this->pendingPayment();
+
+        foreach (['checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed'] as $type) {
+            $this->postStripeWebhook($this->checkoutSessionEvent($payment, $type))->assertOk()->assertJson(['outcome' => 'ignored']);
+        }
+
+        $this->assertSame(PaymentStatus::Pending, $payment->refresh()->status);
+    }
+
+    public function test_payment_failed_event_without_our_payment_id_is_ignored(): void
+    {
+        $payment = $this->pendingPayment();
+        $event = $this->paymentFailedEvent($payment);
+        $event['data']['object']['metadata'] = [];
+
+        $this->postStripeWebhook($event)->assertOk()->assertJson(['outcome' => 'ignored']);
+
+        $this->assertSame(PaymentStatus::Pending, $payment->refresh()->status);
     }
 
     /**
@@ -231,9 +233,7 @@ class StripeWebhookTest extends TestCase
         ];
     }
 
-    /**
-     * @dataProvider invalidSignatures
-     */
+    #[DataProvider('invalidSignatures')]
     public function test_invalid_signature_is_rejected_without_changes(string $kind): void
     {
         $payment = $this->pendingPayment(5);
@@ -252,7 +252,6 @@ class StripeWebhookTest extends TestCase
 
         $this->assertSame(PaymentStatus::Pending, $payment->refresh()->status);
         $this->assertSame($before, $this->remaining($payment->user));
-        $this->assertSame(0, StripeWebhookEvent::query()->count());
     }
 
     public function test_all_webhooks_are_rejected_when_secret_is_not_configured(): void
@@ -277,7 +276,6 @@ class StripeWebhookTest extends TestCase
         ])->assertOk()->assertJson(['outcome' => 'ignored']);
 
         $this->assertSame(PaymentStatus::Pending, $payment->refresh()->status);
-        $this->assertDatabaseHas('stripe_webhook_events', ['stripe_event_id' => 'evt_other']);
     }
 
     public function test_unknown_checkout_session_is_acknowledged_and_ignored(): void
@@ -306,6 +304,16 @@ class StripeWebhookTest extends TestCase
         $this->assertSame(5, $payment->quantity);
         $this->assertSame('5 回パック', $payment->meeting_pack_name);
         $this->assertSame($before + 5, $this->remaining($payment->user));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function failureEvent(Payment $payment, string $type): array
+    {
+        return $type === 'payment_intent.payment_failed'
+            ? $this->paymentFailedEvent($payment)
+            : $this->checkoutSessionEvent($payment, $type, ['status' => 'expired', 'payment_status' => 'unpaid']);
     }
 
     /**

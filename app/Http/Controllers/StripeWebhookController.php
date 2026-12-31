@@ -4,34 +4,25 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
-use App\Services\Stripe\InvalidStripeSignatureException;
-use App\Services\Stripe\StripeWebhookVerifier;
+use App\Http\Middleware\VerifyStripeSignature;
 use App\UseCases\MeetingQuota\HandleStripeWebhookAction;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Stripe からの決済結果の通知(Webhook)の受信窓口。認証なしの公開エンドポイントで、署名検証だけが正当性の担保。
+ * Stripe からの決済結果の通知(Webhook)の受信窓口。認証なしの公開エンドポイント。
  *
- * - 署名が検証できない: 400(処理しない)
+ * 署名の検証は VerifyStripeSignature(stripe.signature)が行い、検証できない通知はここに届く前に 400 で拒否する。
+ *
  * - 処理できた / 再送 / 対象外のイベント: 200(Stripe の再送を止める)
  * - 処理中の例外: 500(Stripe が時間をおいて再送する)
  */
 class StripeWebhookController extends Controller
 {
-    public function __invoke(Request $request, StripeWebhookVerifier $verifier, HandleStripeWebhookAction $action): JsonResponse
+    public function __invoke(Request $request, HandleStripeWebhookAction $action): JsonResponse
     {
-        try {
-            $event = $verifier->verify($request->getContent(), $request->header('Stripe-Signature'));
-        } catch (InvalidStripeSignatureException $e) {
-            Log::channel('stripe')->warning('署名を検証できない通知を拒否しました。', [
-                'reason' => $e->getMessage(),
-                'ip' => $request->ip(),
-            ]);
-
-            return response()->json(['message' => 'Invalid signature.'], 400);
-        }
+        $event = $request->attributes->get(VerifyStripeSignature::EVENT_ATTRIBUTE);
 
         $outcome = $action($event);
 

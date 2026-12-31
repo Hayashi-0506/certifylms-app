@@ -11,7 +11,7 @@ use App\Models\User;
 /**
  * 面談パック(追加面談購入用 SKU マスタ)の管理画面の認可ポリシー。全操作を管理者のみに許可する。
  *
- * 状態に依存する可否(公開中は削除不可 / 不正な順序の状態遷移)はドメインルールとして各 Action が判定し、
+ * 状態に依存する可否(公開中・購入記録ありは削除不可 / 不正な順序の状態遷移)はドメインルールとして各 Action が判定し、
  * 409(MeetingPackNotDeletableException / MeetingPackInvalidTransitionException)で返す。
  * 詳細画面のボタン出し分けは Blade 側が状態を見て行う(資格マスタの CertificationPolicy と同じ構成)。
  */

@@ -11,7 +11,7 @@ use Stripe\HttpClient\ClientInterface;
 use Tests\TestCase;
 
 /**
- * Stripe API(Checkout Session の作成・取得)とのやり取りを、stripe-php の HTTP クライアントを差し替えて検証する。
+ * Stripe API(Checkout Session の作成)とのやり取りを、stripe-php の HTTP クライアントを差し替えて検証する。
  */
 class StripeApiGatewayTest extends TestCase
 {
@@ -84,7 +84,7 @@ class StripeApiGatewayTest extends TestCase
             amount: 12000,
             customerEmail: 'student@example.com',
             successUrl: 'http://localhost/meeting-quota/success?session_id={CHECKOUT_SESSION_ID}',
-            cancelUrl: 'http://localhost/meeting-quota/checkout',
+            cancelUrl: 'http://localhost/dashboard',
             expiresAt: 1800000000,
         );
 
@@ -111,34 +111,12 @@ class StripeApiGatewayTest extends TestCase
         ]], $params['line_items']);
         $this->assertSame('01JPAYMENT', $params['client_reference_id']);
         $this->assertSame(['payment_id' => '01JPAYMENT'], $params['metadata']);
+        // カードの拒否(payment_intent.payment_failed)の通知で購入記録を探すための ID
+        $this->assertSame(['metadata' => ['payment_id' => '01JPAYMENT']], $params['payment_intent_data']);
         $this->assertSame('student@example.com', $params['customer_email']);
         $this->assertSame('http://localhost/meeting-quota/success?session_id={CHECKOUT_SESSION_ID}', $params['success_url']);
-        $this->assertSame('http://localhost/meeting-quota/checkout', $params['cancel_url']);
+        $this->assertSame('http://localhost/dashboard', $params['cancel_url']);
         $this->assertSame(1800000000, $params['expires_at']);
-    }
-
-    public function test_retrieve_checkout_session_reads_payment_state(): void
-    {
-        $this->respond([
-            'id' => 'cs_test_abc',
-            'object' => 'checkout.session',
-            'status' => 'complete',
-            'payment_status' => 'paid',
-            'amount_total' => 3000,
-            'currency' => 'jpy',
-            'client_reference_id' => '01JPAYMENT',
-            'payment_intent' => 'pi_test_1',
-        ]);
-
-        $session = (new StripeApiGateway('sk_test_123'))->retrieveCheckoutSession('cs_test_abc');
-
-        $this->assertSame('get', $this->requests[0]['method']);
-        $this->assertSame('https://api.stripe.com/v1/checkout/sessions/cs_test_abc', $this->requests[0]['url']);
-        $this->assertTrue($session->isPaid());
-        $this->assertSame(3000, $session->amountTotal);
-        $this->assertSame('jpy', $session->currency);
-        $this->assertSame('pi_test_1', $session->paymentIntentId);
-        $this->assertSame('01JPAYMENT', $session->clientReferenceId);
     }
 
     public function test_stripe_error_is_wrapped(): void
@@ -148,13 +126,13 @@ class StripeApiGatewayTest extends TestCase
         $this->expectException(StripeException::class);
         $this->expectExceptionMessage('Invalid API Key provided');
 
-        (new StripeApiGateway('sk_test_bad'))->retrieveCheckoutSession('cs_test_abc');
+        (new StripeApiGateway('sk_test_bad'))->createCheckoutSession('01JPAYMENT', '1 回パック', 3000, 'student@example.com', 'http://localhost/s', 'http://localhost/c', 1800000000);
     }
 
     public function test_missing_secret_key_fails_without_calling_stripe(): void
     {
         try {
-            (new StripeApiGateway(null))->retrieveCheckoutSession('cs_test_abc');
+            (new StripeApiGateway(null))->createCheckoutSession('01JPAYMENT', '1 回パック', 3000, 'student@example.com', 'http://localhost/s', 'http://localhost/c', 1800000000);
             $this->fail('StripeException was not thrown.');
         } catch (StripeException $e) {
             $this->assertSame('STRIPE_SECRET が設定されていません。', $e->getMessage());

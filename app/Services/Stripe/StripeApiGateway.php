@@ -59,17 +59,6 @@ final class StripeApiGateway implements StripeGateway
         return StripeCheckoutSession::fromArray($session->toArray());
     }
 
-    public function retrieveCheckoutSession(string $sessionId): StripeCheckoutSession
-    {
-        try {
-            $session = $this->client()->checkout->sessions->retrieve($sessionId);
-        } catch (ApiErrorException $e) {
-            throw new StripeException('Stripe の決済状態を取得できませんでした: '.$e->getMessage(), previous: $e);
-        }
-
-        return StripeCheckoutSession::fromArray($session->toArray());
-    }
-
     private function client(): StripeClient
     {
         if ($this->secretKey === null || $this->secretKey === '') {
