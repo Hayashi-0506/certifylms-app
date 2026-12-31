@@ -9,6 +9,7 @@ use App\Models\User;
 use App\UseCases\Certificate\GeneratePdfAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Tests\Support\CertificateTestHelpers;
 use Tests\TestCase;
 
@@ -42,11 +43,8 @@ class CertificateDownloadTest extends TestCase
 
         $response->assertOk();
         $response->assertHeader('Content-Type', 'application/pdf');
-        $this->assertStringStartsWith('attachment;', (string) $response->headers->get('Content-Disposition'));
-        $this->assertStringContainsString(
-            rawurlencode('修了証_基本情報技術者試験_山田 太郎.pdf'),
-            (string) $response->headers->get('Content-Disposition'),
-        );
+        $this->assertTrue(Str::isUlid($certificate->id));
+        $response->assertHeader('Content-Disposition', "attachment; filename=certificate-{$certificate->id}.pdf");
         $this->assertSame('%PDF-1.4 own', $response->streamedContent());
     }
 

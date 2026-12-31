@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\UseCases\Enrollment;
 
 use App\Enums\EnrollmentStatus;
-use App\Exceptions\Certification\CertificatePdfGenerationException;
+use App\Exceptions\Certification\CertificateGenerationFailedException;
 use App\Exceptions\Enrollment\CompletionNotEligibleException;
 use App\Exceptions\Enrollment\EnrollmentNotLearningException;
 use App\Models\Certificate;
@@ -30,7 +30,7 @@ use Illuminate\Support\Facades\Storage;
  * 4. IssueCertificateAction を呼んで Certificate 発行
  * 5. GenerateCertificatePdfAction で修了証 PDF を生成し、プライベート保管領域に保存
  *
- * PDF の生成・保存に失敗した場合は CertificatePdfGenerationException でトランザクションごと巻き戻す。
+ * PDF の生成・保存に失敗した場合は CertificateGenerationFailedException でトランザクションごと巻き戻す。
  * 修了証は発行されず、受講登録も学習中のまま残るので、受講生は同じ画面から受領をやり直せる。
  * PDF の保存後にコミットが失敗した場合は、保存した PDF を削除して孤立ファイルを残さない。
  *
@@ -48,7 +48,7 @@ final class ReceiveCertificateAction
     /**
      * @throws CompletionNotEligibleException 公開模試すべてに合格していない
      * @throws EnrollmentNotLearningException Policy の事前判定漏れに対する整合性ガード
-     * @throws CertificatePdfGenerationException 修了証 PDF の生成・保存に失敗した(修了証は未発行のまま)
+     * @throws CertificateGenerationFailedException 修了証 PDF の生成・保存に失敗した(修了証は未発行のまま)
      */
     public function __invoke(Enrollment $enrollment): Certificate
     {
