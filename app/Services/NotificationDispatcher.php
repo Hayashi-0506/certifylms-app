@@ -9,6 +9,7 @@ use App\Enums\UserStatus;
 use App\Models\User;
 use App\Notifications\AppNotification;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -18,6 +19,8 @@ use Throwable;
  * - ロール: 受講生 / コーチのみ(管理者向け通知は本 MVP のスコープ外)
  * - 利用状態: 受講中(in_progress)のユーザーのみ。招待中 / 卒業 / 退会済は受け取らない
  * - イベントを起こした本人(actor)には送らない。同一ユーザーへの重複送信もしない
+ *
+ * 通知 ID(notifications.id)は受信者ごとに ULID で採番する(database / mail の両チャネルで同じ値)。
  *
  * 通知の送信失敗(SMTP 障害など)で業務処理(回答投稿・面談予約など)を失敗させないよう、
  * 受信者ごとに例外を捕捉して report() し、他の受信者への送信は続ける。
@@ -33,7 +36,11 @@ final class NotificationDispatcher
         $this->eligibleRecipients($recipients, $actor)
             ->each(function (User $recipient) use ($notification): void {
                 try {
-                    $recipient->notify($notification);
+                    // notifications.id は ULID。Laravel 標準の UUID 採番に任せず、受信者ごとに採番してから送る
+                    $personal = clone $notification;
+                    $personal->id = strtolower((string) Str::ulid());
+
+                    $recipient->notify($personal);
                 } catch (Throwable $e) {
                     report($e);
                 }

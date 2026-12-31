@@ -16,6 +16,8 @@ use Illuminate\Notifications\Notification;
  * - title / message: 一覧の 1 行に表示する見出しと本文
  * - url: 行クリック(既読化)後の遷移先。環境に依存しないようルート相対パス(/qa-board/... 等)で保持する
  *
+ * メールのリンク先は通知一覧画面(mailPath)。
+ *
  * メール配信はスコープ外のためキュー化せず同期送信する(ShouldQueue を実装しない)。
  * 送信は NotificationDispatcher 経由で行い、配信対象の絞り込みと送信失敗時の握りつぶし(report)はそちらが担う。
  */
@@ -59,9 +61,17 @@ abstract class AppNotification extends Notification
             ->subject('【Certify LMS】'.$this->title())
             ->greeting(($notifiable->name ?? '').' さん')
             ->line($this->message())
-            ->action('Certify LMS で確認する', url($this->path()))
+            ->action('Certify LMS で確認する', url($this->mailPath()))
             ->line('このメールは Certify LMS から自動送信されています。')
             ->salutation('Certify LMS 運営チーム');
+    }
+
+    /**
+     * メールのリンク先のルート相対パス。既定は通知一覧画面。
+     */
+    protected function mailPath(): string
+    {
+        return route('notifications.index', [], false);
     }
 
     /**

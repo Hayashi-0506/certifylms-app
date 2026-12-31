@@ -55,6 +55,14 @@ final class MeetingReminderNotification extends AppNotification
     }
 
     /**
+     * リマインダーのメールは、面談 URL をすぐ確認できるよう面談詳細へ直接リンクする。
+     */
+    protected function mailPath(): string
+    {
+        return $this->path();
+    }
+
+    /**
      * 受信者から見た面談相手の表示名。受講生にはコーチ名、コーチには受講生名を返す。
      */
     private function counterpartLabel(): string

@@ -4,13 +4,21 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Services;
 
+use App\Models\ChatMessage;
+use App\Models\Meeting;
 use App\Models\QaReply;
 use App\Models\User;
+use App\Notifications\AppNotification;
+use App\Notifications\ChatMessageReceivedNotification;
+use App\Notifications\MeetingCanceledNotification;
+use App\Notifications\MeetingReservedNotification;
 use App\Notifications\QaReplyReceivedNotification;
 use App\Services\NotificationDispatcher;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -40,6 +48,48 @@ class NotificationDispatcherTest extends TestCase
         foreach ([$admin, $invited, $graduated, $withdrawn] as $user) {
             Notification::assertNotSentTo($user, QaReplyReceivedNotification::class);
         }
+    }
+
+    /**
+     * 業務イベント 4 種(チャット新着 / 質問への回答 / 面談予約 / 面談キャンセル)。
+     *
+     * @return array<string, array{0: callable(): AppNotification}>
+     */
+    public static function businessNotifications(): array
+    {
+        return [
+            'チャット新着' => [fn () => new ChatMessageReceivedNotification(ChatMessage::factory()->create())],
+            '質問への回答' => [fn () => new QaReplyReceivedNotification(QaReply::factory()->create())],
+            '面談予約' => [fn () => new MeetingReservedNotification(Meeting::factory()->reserved()->create())],
+            '面談キャンセル' => [function () {
+                $meeting = Meeting::factory()->reserved()->create();
+
+                return new MeetingCanceledNotification($meeting, $meeting->student);
+            }],
+        ];
+    }
+
+    #[DataProvider('businessNotifications')]
+    public function test_admin_never_receives_any_business_notification(callable $make): void
+    {
+        $admin = User::factory()->admin()->inProgress()->create();
+        $coach = User::factory()->coach()->inProgress()->create();
+
+        app(NotificationDispatcher::class)->send([$admin, $coach], $make());
+
+        $this->assertSame(0, $admin->notifications()->count());
+        $this->assertSame(1, $coach->notifications()->count());
+    }
+
+    public function test_each_recipient_gets_own_ulid_as_notification_id(): void
+    {
+        $users = User::factory()->student()->inProgress()->count(2)->create();
+
+        app(NotificationDispatcher::class)->send($users, new QaReplyReceivedNotification(QaReply::factory()->create()));
+
+        $ids = $users->map(fn (User $user) => $user->notifications()->sole()->id);
+        $this->assertCount(2, $ids->unique());
+        $ids->each(fn (string $id) => $this->assertTrue(Str::isUlid($id), "{$id} は ULID ではありません"));
     }
 
     public function test_actor_is_excluded_and_duplicates_are_sent_once(): void

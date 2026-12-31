@@ -84,6 +84,19 @@ class IndexTest extends TestCase
             ->assertSessionHasErrors('tab');
     }
 
+    public function test_admin_can_open_and_sees_no_notifications(): void
+    {
+        $admin = User::factory()->admin()->inProgress()->create();
+        $this->makeNotification(User::factory()->student()->inProgress()->create(), ['title' => '受講生の通知']);
+
+        $this->actingAs($admin)
+            ->get(route('notifications.index'))
+            ->assertOk()
+            ->assertViewHas('unreadCount', 0)
+            ->assertSee('通知はありません')
+            ->assertDontSee('受講生の通知');
+    }
+
     public function test_guest_is_redirected_to_login(): void
     {
         $this->get(route('notifications.index'))->assertRedirect(route('login'));

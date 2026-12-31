@@ -79,7 +79,7 @@ class MarkAsReadTest extends TestCase
         $student = User::factory()->student()->inProgress()->create();
 
         $this->actingAs($student)
-            ->postJson(route('api.v1.notifications.read', (string) Str::uuid()))
+            ->postJson(route('api.v1.notifications.read', strtolower((string) Str::ulid())))
             ->assertNotFound();
     }
 
