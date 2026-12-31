@@ -41,6 +41,15 @@ class UpdateActionTest extends TestCase
         $this->assertSame('https://meet.google.com/new', $coach->fresh()->meeting_url);
     }
 
+    public function test_coach_meeting_url_is_cleared_when_null(): void
+    {
+        $coach = User::factory()->coach()->create(['meeting_url' => 'https://meet.google.com/old']);
+
+        (new UpdateAction)($coach, ['name' => $coach->name, 'meeting_url' => null]);
+
+        $this->assertNull($coach->fresh()->meeting_url);
+    }
+
     public function test_meeting_url_is_ignored_for_non_coach_even_if_passed(): void
     {
         $student = User::factory()->student()->create(['meeting_url' => null]);

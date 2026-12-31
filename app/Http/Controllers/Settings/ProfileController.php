@@ -31,7 +31,7 @@ class ProfileController extends Controller
         $action($request->user(), $request->validated());
 
         return redirect()
-            ->route('settings.profile.edit')
+            ->route('settings.profile.edit', ['tab' => 'profile'])
             ->with('success', 'プロフィールを更新しました。');
     }
 }

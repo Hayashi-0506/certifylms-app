@@ -27,7 +27,7 @@ class DestroyTest extends TestCase
 
         $response = $this->actingAs($user)->delete(route('settings.avatar.destroy'));
 
-        $response->assertRedirect(route('settings.profile.edit'));
+        $response->assertRedirect(route('settings.profile.edit', ['tab' => 'profile']));
         $response->assertSessionHas('success', 'アイコン画像を削除しました。');
         $this->assertNull($user->fresh()->getRawOriginal('avatar_url'));
         Storage::disk('public')->assertMissing('avatars/mine.png');
@@ -39,7 +39,7 @@ class DestroyTest extends TestCase
         Storage::disk('public')->put('avatars/grad.png', 'img');
 
         $this->actingAs($user)->delete(route('settings.avatar.destroy'))
-            ->assertRedirect(route('settings.profile.edit'));
+            ->assertRedirect(route('settings.profile.edit', ['tab' => 'profile']));
 
         $this->assertNull($user->fresh()->getRawOriginal('avatar_url'));
     }
@@ -51,7 +51,7 @@ class DestroyTest extends TestCase
 
         $this->actingAs($user)->delete(route('settings.avatar.destroy'));
 
-        $response = $this->actingAs($user->fresh())->get(route('settings.profile.edit'));
+        $response = $this->actingAs($user->fresh())->get(route('settings.profile.edit', ['tab' => 'profile']));
         $response->assertOk();
         $response->assertDontSee('avatars/x.png');
         $response->assertDontSee('画像を削除する');
@@ -62,7 +62,7 @@ class DestroyTest extends TestCase
         $user = User::factory()->student()->create(['avatar_url' => null]);
 
         $this->actingAs($user)->delete(route('settings.avatar.destroy'))
-            ->assertRedirect(route('settings.profile.edit'));
+            ->assertRedirect(route('settings.profile.edit', ['tab' => 'profile']));
 
         $this->assertNull($user->fresh()->getRawOriginal('avatar_url'));
     }

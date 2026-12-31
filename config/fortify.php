@@ -150,7 +150,7 @@ return [
         Features::resetPasswords(),
         Features::updateProfileInformation(),
         // Password 更新は本人プロフィール画面 PUT /settings/password で受け、
-        // 自前 Controller(App\Http\Controllers\Settings\PasswordController)→ Password\UpdateRequest → App\UseCases\Password\UpdateAction で扱うため、
+        // 自前 Controller(App\Http\Controllers\Settings\PasswordController)→ App\Actions\Fortify\UpdateUserPassword で扱うため、
         // Fortify 既定の PUT /user/password ルートは登録しない(同機能の二重登録防止)
     ],
 

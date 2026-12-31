@@ -38,7 +38,7 @@ class UpdateTest extends TestCase
             'meeting_url' => 'https://meet.google.com/old-room',
         ]);
 
-        $response->assertRedirect(route('settings.profile.edit'));
+        $response->assertRedirect(route('settings.profile.edit', ['tab' => 'profile']));
         $response->assertSessionHas('success', 'プロフィールを更新しました。');
         $this->assertDatabaseHas('users', [
             'id' => $user->id,
@@ -54,7 +54,7 @@ class UpdateTest extends TestCase
         $this->actingAs($user)->patch(route('settings.profile.update'), [
             'name' => $user->name,
             'bio' => '',
-        ])->assertRedirect(route('settings.profile.edit'));
+        ])->assertRedirect(route('settings.profile.edit', ['tab' => 'profile']));
 
         $this->assertNull($user->fresh()->bio);
     }
@@ -68,7 +68,7 @@ class UpdateTest extends TestCase
             'email' => 'after@example.com',
             'role' => UserRole::Admin->value,
             'status' => 'graduated',
-        ])->assertRedirect(route('settings.profile.edit'));
+        ])->assertRedirect(route('settings.profile.edit', ['tab' => 'profile']));
 
         $fresh = $user->fresh();
         $this->assertSame('before@example.com', $fresh->email);
@@ -83,9 +83,23 @@ class UpdateTest extends TestCase
         $this->actingAs($coach)->patch(route('settings.profile.update'), [
             'name' => $coach->name,
             'meeting_url' => 'https://zoom.us/j/1234567890',
-        ])->assertRedirect(route('settings.profile.edit'));
+        ])->assertRedirect(route('settings.profile.edit', ['tab' => 'profile']));
 
         $this->assertSame('https://zoom.us/j/1234567890', $coach->fresh()->meeting_url);
+    }
+
+    public function test_coach_can_clear_meeting_url(): void
+    {
+        $coach = User::factory()->coach()->create(['meeting_url' => 'https://meet.google.com/old-room']);
+
+        $response = $this->actingAs($coach)->patch(route('settings.profile.update'), [
+            'name' => $coach->name,
+            'meeting_url' => '',
+        ]);
+
+        $response->assertSessionHasNoErrors();
+        $response->assertRedirect(route('settings.profile.edit', ['tab' => 'profile']));
+        $this->assertNull($coach->fresh()->meeting_url);
     }
 
     #[DataProvider('nonCoachProvider')]
@@ -96,7 +110,7 @@ class UpdateTest extends TestCase
         $this->actingAs($user)->patch(route('settings.profile.update'), [
             'name' => '氏名',
             'meeting_url' => 'https://meet.google.com/should-be-ignored',
-        ])->assertRedirect(route('settings.profile.edit'));
+        ])->assertRedirect(route('settings.profile.edit', ['tab' => 'profile']));
 
         $this->assertNull($user->fresh()->meeting_url);
     }
@@ -133,33 +147,32 @@ class UpdateTest extends TestCase
         $user = User::factory()->student()->create(['name' => '元の氏名']);
 
         $response = $this->actingAs($user)
-            ->from(route('settings.profile.edit'))
+            ->from(route('settings.profile.edit', ['tab' => 'profile']))
             ->patch(route('settings.profile.update'), $input);
 
-        $response->assertRedirect(route('settings.profile.edit'));
+        $response->assertRedirect(route('settings.profile.edit', ['tab' => 'profile']));
         $response->assertSessionHasErrors([$field => $message]);
         $this->assertSame('元の氏名', $user->fresh()->name);
     }
 
     /**
-     * @return array<string, array{0: ?string, 1: string}>
+     * @return array<string, array{0: string, 1: string}>
      */
     public static function invalidMeetingUrlProvider(): array
     {
         return [
-            '空' => ['', '固定面談 URL を入力してください。'],
             'URL 形式でない' => ['not-a-url', '固定面談 URL の形式が正しくありません。'],
             '501 文字' => ['https://example.com/'.str_repeat('a', 481), '固定面談 URL は 500 文字以内で入力してください。'],
         ];
     }
 
     #[DataProvider('invalidMeetingUrlProvider')]
-    public function test_coach_meeting_url_validation(?string $url, string $message): void
+    public function test_coach_meeting_url_validation(string $url, string $message): void
     {
         $coach = User::factory()->coach()->create(['meeting_url' => 'https://meet.google.com/old-room']);
 
         $response = $this->actingAs($coach)
-            ->from(route('settings.profile.edit'))
+            ->from(route('settings.profile.edit', ['tab' => 'profile']))
             ->patch(route('settings.profile.update'), [
                 'name' => $coach->name,
                 'meeting_url' => $url,
