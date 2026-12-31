@@ -18,11 +18,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 /**
  * 質問掲示板のスレッド(質問 1 件)。資格単位で公開され、他受講生・担当コーチが閲覧 / 回答する。
  *
- * テキストのみ(添付非対応)、物理削除のみ(削除時は配下の QaReply も FK cascade で消える)。
+ * テキストのみ(添付非対応)、物理削除のみ。回答が付いているスレッドは削除できない(qa_replies.qa_thread_id は restrictOnDelete。
+ * 管理者のモデレーション削除も「回答を削除 → スレッドを削除」の 2 段階で行う)。
  *
  * 関連: Certification / User(投稿者 = 受講生) / QaReply(回答)
  * scope: visibleTo(User)(admin = 全件 / coach = 担当かつ公開中資格 / student = 公開中資格) / status(?QaThreadStatus) /
- *        forCertification(?string) / keyword(?string)(タイトル・本文の部分一致)
+ *        forCertification(?string) / keyword(?string)(タイトル・本文・配下の回答本文の OR 部分一致)
  */
 class QaThread extends Model
 {
@@ -127,7 +128,9 @@ class QaThread extends Model
     }
 
     /**
-     * タイトル・本文の部分一致検索。LIKE のワイルドカード(% _)は利用者入力として文字どおりに扱う。
+     * タイトル・本文・配下の回答本文のいずれかに部分一致するスレッドに絞り込む(3 つは OR、他の scope とは AND)。
+     * OR 条件は 1 つの where グループに閉じ込め、status / forCertification / visibleTo の条件を崩さないようにする。
+     * LIKE のワイルドカード(% _)は利用者入力として文字どおりに扱う。
      * エスケープ文字は MySQL / SQLite の両方で同じ意味になる `!` を ESCAPE 句で明示する。
      */
     public function scopeKeyword(Builder $query, ?string $keyword): Builder
@@ -143,7 +146,11 @@ class QaThread extends Model
         return $query->where(
             fn (Builder $q) => $q
                 ->whereRaw("qa_threads.title LIKE ? ESCAPE '!'", [$pattern])
-                ->orWhereRaw("qa_threads.body LIKE ? ESCAPE '!'", [$pattern]),
+                ->orWhereRaw("qa_threads.body LIKE ? ESCAPE '!'", [$pattern])
+                ->orWhereHas(
+                    'replies',
+                    fn (Builder $r) => $r->whereRaw("qa_replies.body LIKE ? ESCAPE '!'", [$pattern]),
+                ),
         );
     }
 }

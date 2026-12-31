@@ -12,10 +12,10 @@ return new class extends Migration
     {
         Schema::create('qa_replies', function (Blueprint $table) {
             $table->ulid('id')->primary();
-            // スレッドは物理削除のみ(削除履歴は保持しない)。スレッド削除時に配下の回答も DB で連鎖削除する
+            // 回答が付いたスレッドは削除させない(管理者も「回答を削除 → スレッドを削除」の 2 段階で行う)
             $table->foreignUlid('qa_thread_id')
                 ->constrained('qa_threads')
-                ->cascadeOnDelete();
+                ->restrictOnDelete();
             $table->foreignUlid('user_id')
                 ->constrained('users')
                 ->restrictOnDelete();

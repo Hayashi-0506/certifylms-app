@@ -38,18 +38,42 @@ class ModerationTest extends TestCase
             ->assertSee('管理者は閲覧 + モデレーション削除のみ可能');
     }
 
-    public function test_admin_can_delete_any_thread_with_replies(): void
+    public function test_admin_deletes_thread_with_replies_in_two_steps(): void
     {
         $admin = User::factory()->admin()->inProgress()->create();
         $thread = QaThread::factory()->create();
         $reply = QaReply::factory()->forThread($thread)->create();
+
+        // 1. 回答が付いている間は管理者でも削除できない(409 → 直前画面へ Flash error)
+        $this->actingAs($admin)
+            ->from(route('admin.qa-board.show', $thread))
+            ->delete(route('admin.qa-board.destroy', $thread))
+            ->assertRedirect(route('admin.qa-board.show', $thread))
+            ->assertSessionHas('error', '回答が付いているスレッドは削除できません。');
+        $this->assertDatabaseHas('qa_threads', ['id' => $thread->id]);
+        $this->assertDatabaseHas('qa_replies', ['id' => $reply->id]);
+
+        // 2. 回答を削除してからスレッドを削除する
+        $this->actingAs($admin)
+            ->delete(route('admin.qa-board.replies.destroy', ['thread' => $thread, 'reply' => $reply]))
+            ->assertRedirect(route('admin.qa-board.show', $thread));
+        $this->actingAs($admin)
+            ->delete(route('admin.qa-board.destroy', $thread))
+            ->assertRedirect(route('admin.qa-board.index'));
+
+        $this->assertDatabaseMissing('qa_threads', ['id' => $thread->id]);
+    }
+
+    public function test_admin_can_delete_thread_without_replies(): void
+    {
+        $admin = User::factory()->admin()->inProgress()->create();
+        $thread = QaThread::factory()->create();
 
         $this->actingAs($admin)
             ->delete(route('admin.qa-board.destroy', $thread))
             ->assertRedirect(route('admin.qa-board.index'));
 
         $this->assertDatabaseMissing('qa_threads', ['id' => $thread->id]);
-        $this->assertDatabaseMissing('qa_replies', ['id' => $reply->id]);
     }
 
     public function test_admin_can_delete_any_reply(): void

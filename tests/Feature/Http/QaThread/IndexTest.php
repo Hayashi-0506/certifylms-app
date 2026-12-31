@@ -83,6 +83,81 @@ class IndexTest extends TestCase
             ->assertDontSee('A解決済');
     }
 
+    public function test_keyword_matches_title_body_or_reply_body(): void
+    {
+        $student = User::factory()->student()->inProgress()->create();
+        $cert = Certification::factory()->published()->create();
+        QaThread::factory()->forCertification($cert)->create(['title' => 'タイトルにサブネット', 'body' => '本文']);
+        QaThread::factory()->forCertification($cert)->create(['title' => '本文に含む質問', 'body' => 'サブネットの計算']);
+        $byReply = QaThread::factory()->forCertification($cert)->create(['title' => '回答に含む質問', 'body' => '本文']);
+        QaReply::factory()->forThread($byReply)->create(['body' => 'サブネットマスクで考えます']);
+        $noMatch = QaThread::factory()->forCertification($cert)->create(['title' => '無関係の質問', 'body' => '本文']);
+        QaReply::factory()->forThread($noMatch)->create(['body' => '正規化の話']);
+
+        $response = $this->actingAs($student)->get(route('qa-board.index', ['keyword' => 'サブネット']));
+
+        $response->assertOk()
+            ->assertSee('タイトルにサブネット')
+            ->assertSee('本文に含む質問')
+            ->assertSee('回答に含む質問')
+            ->assertDontSee('無関係の質問');
+        // 回答が複数ヒットしてもスレッドは重複しない
+        $this->assertSame(3, $response->viewData('threads')->total());
+    }
+
+    public function test_keyword_in_reply_body_is_combined_with_filters_by_and(): void
+    {
+        $student = User::factory()->student()->inProgress()->create();
+        $certA = Certification::factory()->published()->create();
+        $certB = Certification::factory()->published()->create();
+        $openA = QaThread::factory()->forCertification($certA)->open()->create(['title' => 'A未解決', 'body' => '本文']);
+        $resolvedA = QaThread::factory()->forCertification($certA)->resolved()->create(['title' => 'A解決済', 'body' => '本文']);
+        $openB = QaThread::factory()->forCertification($certB)->open()->create(['title' => 'B未解決', 'body' => '本文']);
+        foreach ([$openA, $resolvedA, $openB] as $thread) {
+            QaReply::factory()->forThread($thread)->create(['body' => 'サブネットの回答']);
+        }
+
+        $this->actingAs($student)
+            ->get(route('qa-board.index', [
+                'keyword' => 'サブネット',
+                'status' => 'unresolved',
+                'certification_id' => $certA->id,
+            ]))
+            ->assertOk()
+            ->assertSee('A未解決')
+            ->assertDontSee('A解決済')
+            ->assertDontSee('B未解決');
+    }
+
+    public function test_coach_filtering_by_unassigned_certification_is_forbidden(): void
+    {
+        $coach = User::factory()->coach()->inProgress()->create();
+        $assigned = Certification::factory()->published()->create();
+        $notAssigned = Certification::factory()->published()->create();
+        CertificationCoachAssignment::factory()->create(['certification_id' => $assigned->id, 'user_id' => $coach->id]);
+
+        $this->actingAs($coach)
+            ->get(route('qa-board.index', ['certification_id' => $assigned->id]))
+            ->assertOk();
+        $this->actingAs($coach)
+            ->get(route('qa-board.index', ['certification_id' => $notAssigned->id]))
+            ->assertForbidden();
+    }
+
+    public function test_unpublished_certification_filter_is_validation_error_for_student_and_coach(): void
+    {
+        $student = User::factory()->student()->inProgress()->create();
+        $coach = User::factory()->coach()->inProgress()->create();
+        $archived = Certification::factory()->archived()->create();
+        CertificationCoachAssignment::factory()->create(['certification_id' => $archived->id, 'user_id' => $coach->id]);
+
+        foreach ([$student, $coach] as $viewer) {
+            $this->actingAs($viewer)
+                ->get(route('qa-board.index', ['certification_id' => $archived->id]))
+                ->assertSessionHasErrors('certification_id');
+        }
+    }
+
     public function test_keyword_treats_like_wildcards_literally(): void
     {
         $student = User::factory()->student()->inProgress()->create();

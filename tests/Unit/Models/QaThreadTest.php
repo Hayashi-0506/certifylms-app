@@ -10,6 +10,7 @@ use App\Models\CertificationCoachAssignment;
 use App\Models\QaReply;
 use App\Models\QaThread;
 use App\Models\User;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -57,13 +58,28 @@ class QaThreadTest extends TestCase
         $this->assertSame(2, QaThread::query()->status(null)->count());
     }
 
-    public function test_deleting_thread_cascades_replies(): void
+    public function test_thread_with_replies_cannot_be_deleted_by_foreign_key(): void
     {
         $thread = QaThread::factory()->create();
         $reply = QaReply::factory()->forThread($thread)->create();
 
-        $thread->delete();
+        try {
+            $thread->delete();
+            $this->fail('回答が付いたスレッドの削除は FK(restrictOnDelete)で拒否されるべきです。');
+        } catch (QueryException) {
+            // 期待どおり
+        }
 
-        $this->assertDatabaseMissing('qa_replies', ['id' => $reply->id]);
+        $this->assertDatabaseHas('qa_threads', ['id' => $thread->id]);
+        $this->assertDatabaseHas('qa_replies', ['id' => $reply->id]);
+    }
+
+    public function test_keyword_scope_matches_reply_body(): void
+    {
+        $thread = QaThread::factory()->create(['title' => 'タイトル', 'body' => '本文']);
+        QaReply::factory()->forThread($thread)->create(['body' => '稼働率 100% の回答']);
+        QaThread::factory()->create(['title' => '別', 'body' => '別']);
+
+        $this->assertSame([$thread->id], QaThread::query()->keyword('100%')->pluck('id')->all());
     }
 }

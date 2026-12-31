@@ -37,13 +37,16 @@ class QaThreadPolicyTest extends TestCase
         $unassignedThread = QaThread::factory()->create();
 
         // Act / Assert
-        $this->assertTrue($policy->view($admin, $archivedThread));
-        $this->assertTrue($policy->view($student, $publishedThread));
-        $this->assertTrue($policy->view($student, $unassignedThread));
-        $this->assertFalse($policy->view($student, $archivedThread));
-        $this->assertTrue($policy->view($coach, $publishedThread));
-        $this->assertFalse($policy->view($coach, $unassignedThread));
-        $this->assertFalse($policy->view($coach, $archivedThread));
+        $this->assertTrue($policy->view($admin, $archivedThread)->allowed());
+        $this->assertTrue($policy->view($student, $publishedThread)->allowed());
+        $this->assertTrue($policy->view($student, $unassignedThread)->allowed());
+        $this->assertTrue($policy->view($coach, $publishedThread)->allowed());
+
+        // 公開停止中の資格は受講生・コーチとも 404(資格自体が見えない扱い)、コーチの担当外資格は 403
+        $this->assertSame(404, $policy->view($student, $archivedThread)->status());
+        $this->assertSame(404, $policy->view($coach, $archivedThread)->status());
+        $this->assertTrue($policy->view($coach, $unassignedThread)->denied());
+        $this->assertNull($policy->view($coach, $unassignedThread)->status());
     }
 
     public function test_only_student_can_create(): void
@@ -64,9 +67,9 @@ class QaThreadPolicyTest extends TestCase
         $thread = QaThread::factory()->byUser($author)->create();
 
         foreach (['update', 'resolve', 'unresolve'] as $ability) {
-            $this->assertTrue($policy->{$ability}($author, $thread), $ability);
-            $this->assertFalse($policy->{$ability}($other, $thread), $ability);
-            $this->assertFalse($policy->{$ability}($admin, $thread), $ability);
+            $this->assertTrue($policy->{$ability}($author, $thread)->allowed(), $ability);
+            $this->assertTrue($policy->{$ability}($other, $thread)->denied(), $ability);
+            $this->assertTrue($policy->{$ability}($admin, $thread)->denied(), $ability);
         }
     }
 
@@ -76,25 +79,24 @@ class QaThreadPolicyTest extends TestCase
         $author = User::factory()->student()->create();
         $thread = QaThread::factory()->byUser($author)->forCertification(Certification::factory()->archived()->create())->create();
 
-        $this->assertFalse($policy->update($author, $thread));
-        $this->assertFalse($policy->delete($author, $thread));
+        $this->assertSame(404, $policy->update($author, $thread)->status());
+        $this->assertSame(404, $policy->delete($author, $thread)->status());
     }
 
-    public function test_delete_requires_no_replies_for_author_but_not_for_admin(): void
+    public function test_delete_permission_does_not_depend_on_replies(): void
     {
+        // 権限(投稿者本人か)だけを判定し、回答の有無(状態)は QaThread\DestroyAction が 409 で判定する
         $policy = new QaThreadPolicy;
         $author = User::factory()->student()->create();
+        $other = User::factory()->student()->create();
         $admin = User::factory()->admin()->create();
         $thread = QaThread::factory()->byUser($author)->create();
-
-        $this->assertTrue($policy->delete($author, $thread));
-
         QaReply::factory()->forThread($thread)->create();
         $thread = $thread->fresh();
 
-        $this->assertFalse($policy->delete($author, $thread));
-        $this->assertFalse($policy->delete($author, $thread->loadCount('replies')));
-        $this->assertTrue($policy->delete($admin, $thread));
+        $this->assertTrue($policy->delete($author, $thread)->allowed());
+        $this->assertTrue($policy->delete($admin, $thread)->allowed());
+        $this->assertTrue($policy->delete($other, $thread)->denied());
     }
 
     public function test_reply_create_matrix(): void
@@ -105,10 +107,10 @@ class QaThreadPolicyTest extends TestCase
         CertificationCoachAssignment::factory()->create(['certification_id' => $cert->id, 'user_id' => $assignedCoach->id]);
         $thread = QaThread::factory()->forCertification($cert)->create();
 
-        $this->assertTrue($policy->create(User::factory()->student()->create(), $thread));
-        $this->assertTrue($policy->create($assignedCoach, $thread));
-        $this->assertFalse($policy->create(User::factory()->coach()->create(), $thread));
-        $this->assertFalse($policy->create(User::factory()->admin()->create(), $thread));
+        $this->assertTrue($policy->create(User::factory()->student()->create(), $thread)->allowed());
+        $this->assertTrue($policy->create($assignedCoach, $thread)->allowed());
+        $this->assertTrue($policy->create(User::factory()->coach()->create(), $thread)->denied());
+        $this->assertTrue($policy->create(User::factory()->admin()->create(), $thread)->denied());
     }
 
     public function test_reply_update_is_author_only_and_delete_allows_admin(): void
@@ -118,10 +120,10 @@ class QaThreadPolicyTest extends TestCase
         $admin = User::factory()->admin()->create();
         $reply = QaReply::factory()->byUser($author)->create();
 
-        $this->assertTrue($policy->update($author, $reply));
-        $this->assertTrue($policy->delete($author, $reply));
-        $this->assertFalse($policy->update($admin, $reply));
-        $this->assertTrue($policy->delete($admin, $reply));
-        $this->assertFalse($policy->update(User::factory()->student()->create(), $reply));
+        $this->assertTrue($policy->update($author, $reply)->allowed());
+        $this->assertTrue($policy->delete($author, $reply)->allowed());
+        $this->assertTrue($policy->update($admin, $reply)->denied());
+        $this->assertTrue($policy->delete($admin, $reply)->allowed());
+        $this->assertTrue($policy->update(User::factory()->student()->create(), $reply)->denied());
     }
 }

@@ -10,6 +10,7 @@ use App\Models\QaReply;
 use App\Models\QaThread;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -47,6 +48,36 @@ class CrudTest extends TestCase
             ->assertRedirect();
 
         $this->assertDatabaseHas('qa_replies', ['qa_thread_id' => $thread->id, 'user_id' => $coach->id]);
+    }
+
+    #[DataProvider('blankTextProvider')]
+    public function test_reply_rejects_blank_only_body(string $blank): void
+    {
+        $student = User::factory()->student()->inProgress()->create();
+        $thread = QaThread::factory()->create();
+        $reply = QaReply::factory()->forThread($thread)->byUser($student)->create(['body' => '元の回答']);
+
+        $this->actingAs($student)
+            ->post(route('qa-board.replies.store', $thread), ['body' => $blank])
+            ->assertSessionHasErrors('body');
+        $this->actingAs($student)
+            ->patch(route('qa-board.replies.update', ['thread' => $thread, 'reply' => $reply]), ['body' => $blank])
+            ->assertSessionHasErrors('body');
+
+        $this->assertDatabaseCount('qa_replies', 1);
+        $this->assertSame('元の回答', $reply->refresh()->body);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function blankTextProvider(): array
+    {
+        return [
+            '全角空白のみ' => ['　　'],
+            '半角空白のみ' => ['   '],
+            '全角・半角・改行の混在' => [" 　\n　 "],
+        ];
     }
 
     public function test_unassigned_coach_cannot_reply(): void
