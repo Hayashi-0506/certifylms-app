@@ -98,7 +98,7 @@ final class AnnouncementSeeder extends Seeder
         foreach ($recipients as $recipient) {
             // 通知 ID を先に採番し、通知詳細ページへの遷移先(data.url)と notifications.id を一致させる
             $notification = new AdminAnnouncementNotification($announcement);
-            $notification->id = (string) Str::uuid();
+            $notification->id = strtolower((string) Str::ulid());
 
             $recipient->notifications()->create([
                 'id' => $notification->id,

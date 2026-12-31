@@ -22,7 +22,7 @@ trait NotificationTestHelpers
 
         /** @var DatabaseNotification */
         return $user->notifications()->create([
-            'id' => (string) Str::uuid(),
+            'id' => strtolower((string) Str::ulid()),
             'type' => 'App\\Notifications\\QaReplyReceivedNotification',
             'data' => array_merge([
                 'notification_type' => 'qa_reply_received',

@@ -70,7 +70,7 @@ final class NotificationSeeder extends Seeder
             $createdAt = now()->subHours($i * 7 + 1);
 
             $user->notifications()->create([
-                'id' => (string) Str::uuid(),
+                'id' => strtolower((string) Str::ulid()),
                 'type' => $notification::class,
                 'data' => $notification->toArray($user),
                 // 新しい方から 3 件に 1 件を既読(先頭は未読)

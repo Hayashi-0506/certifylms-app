@@ -37,8 +37,13 @@ final class MeetingCanceledNotification extends AppNotification
         );
     }
 
+    /**
+     * 遷移先は受信者(キャンセルした人の相手方)の面談一覧。コーチがキャンセルしたら受講生用、受講生ならコーチ用。
+     */
     public function path(): string
     {
-        return route('meetings.show', $this->meeting, false);
+        $isCanceledByCoach = $this->canceledBy->id === $this->meeting->coach_id;
+
+        return route($isCanceledByCoach ? 'meetings.index' : 'coach.meetings.index', [], false);
     }
 }

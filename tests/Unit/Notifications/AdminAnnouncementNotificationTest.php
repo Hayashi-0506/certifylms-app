@@ -26,7 +26,7 @@ class AdminAnnouncementNotificationTest extends TestCase
         ]);
 
         $notification = new AdminAnnouncementNotification($announcement);
-        $notification->id = '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d';
+        $notification->id = '01jfz8k3v5x7q9r2t4w6y8a0bc';
         $data = $notification->toArray($recipient);
 
         $this->assertSame(['database', 'mail'], $notification->via($recipient));
@@ -36,7 +36,7 @@ class AdminAnnouncementNotificationTest extends TestCase
         $this->assertStringEndsWith('…', $data['message']);
         $this->assertSame($announcement->body, $data['body']);
         $this->assertSame($announcement->id, $data['announcement_id']);
-        $this->assertSame('/notifications/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d', $data['url']);
+        $this->assertSame('/notifications/01jfz8k3v5x7q9r2t4w6y8a0bc', $data['url']);
 
         $mail = $notification->toMail($recipient);
         $this->assertSame('【Certify LMS】年末年始の運営休止について', $mail->subject);

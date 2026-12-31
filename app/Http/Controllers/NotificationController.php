@@ -53,10 +53,10 @@ class NotificationController extends Controller
 
     public function markAllAsRead(Request $request, MarkAllAsReadAction $action): RedirectResponse
     {
-        $count = $action($request->user());
+        $action($request->user());
 
         return redirect()
             ->route('notifications.index')
-            ->with('success', $count > 0 ? "{$count} 件の通知を既読にしました。" : '未読の通知はありません。');
+            ->with('success', 'すべての通知を既読にしました。');
     }
 }

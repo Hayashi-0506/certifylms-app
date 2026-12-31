@@ -42,7 +42,7 @@ class AppNotificationTest extends TestCase
 
         $mail = $notification->toMail($recipient);
         $this->assertSame('【Certify LMS】あなたの質問に回答がありました', $mail->subject);
-        $this->assertSame(url($data['url']), $mail->actionUrl);
+        $this->assertSame(route('notifications.index'), $mail->actionUrl);
         $this->assertStringContainsString('質問 花子', $mail->greeting);
     }
 
@@ -76,5 +76,9 @@ class AppNotificationTest extends TestCase
         $canceled = (new MeetingCanceledNotification($meeting, $coach))->toArray($student);
         $this->assertSame('meeting_canceled', $canceled['notification_type']);
         $this->assertStringContainsString('コーチ 花子 さんが 2030/01/07 10:00 の面談をキャンセルしました', $canceled['message']);
+        $this->assertSame(route('meetings.index', [], false), $canceled['url']);
+
+        $canceledByStudent = (new MeetingCanceledNotification($meeting, $student))->toArray($coach);
+        $this->assertSame(route('coach.meetings.index', [], false), $canceledByStudent['url']);
     }
 }

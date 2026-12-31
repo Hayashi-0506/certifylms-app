@@ -65,7 +65,7 @@ class ShowTest extends TestCase
     public function test_unknown_notification_returns_404(): void
     {
         $this->actingAs(User::factory()->student()->inProgress()->create())
-            ->get(route('notifications.show', '00000000-0000-0000-0000-000000000000'))
+            ->get(route('notifications.show', '00000000000000000000000000'))
             ->assertNotFound();
     }
 

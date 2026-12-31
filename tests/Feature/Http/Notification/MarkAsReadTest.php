@@ -81,7 +81,7 @@ class MarkAsReadTest extends TestCase
         $student = User::factory()->student()->inProgress()->create();
 
         $this->actingAs($student)
-            ->post(route('notifications.markAsRead', ['notification' => '00000000-0000-0000-0000-000000000000']))
+            ->post(route('notifications.markAsRead', ['notification' => '00000000000000000000000000']))
             ->assertNotFound();
     }
 
@@ -96,7 +96,7 @@ class MarkAsReadTest extends TestCase
         $this->actingAs($student)
             ->post(route('notifications.markAllAsRead'))
             ->assertRedirect(route('notifications.index'))
-            ->assertSessionHas('success', '2 件の通知を既読にしました。');
+            ->assertSessionHas('success', 'すべての通知を既読にしました。');
 
         $this->assertSame(0, $student->unreadNotifications()->count());
         $this->assertNull($othersNotification->refresh()->read_at);
