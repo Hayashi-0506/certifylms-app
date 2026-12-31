@@ -6,18 +6,17 @@ namespace Tests\Feature\Http\Plan;
 
 use App\Models\Plan;
 use App\Models\User;
-use App\Models\UserPlanLog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * プラン削除の条件(下書き かつ 受講者・プラン履歴から参照されていない場合のみ)と、削除ボタンの出し分けを検証する。
+ * プラン削除の条件(下書き かつ 受講者が紐づいていない場合のみ)と、条件違反時に元画面へ戻して Flash error を出すことを検証する。
  */
 class DeleteTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_unreferenced_draft_plan_can_be_deleted(): void
+    public function test_draft_plan_without_users_can_be_deleted(): void
     {
         $admin = User::factory()->admin()->create();
         $plan = Plan::factory()->draft()->create();
@@ -41,15 +40,19 @@ class DeleteTest extends TestCase
         foreach ([Plan::factory()->published()->create(), Plan::factory()->archived()->create()] as $plan) {
             $this->actingAs($admin)
                 ->get(route('admin.plans.show', $plan))
-                ->assertDontSee('このプランを削除しますか');
+                ->assertSee('このプランを削除しますか');
 
-            $this->actingAs($admin)->delete(route('admin.plans.destroy', $plan))->assertForbidden();
+            $this->actingAs($admin)
+                ->from(route('admin.plans.show', $plan))
+                ->delete(route('admin.plans.destroy', $plan))
+                ->assertRedirect(route('admin.plans.show', $plan))
+                ->assertSessionHas('error', '下書き状態のプランのみ削除できます。');
 
             $this->assertDatabaseHas('plans', ['id' => $plan->id]);
         }
     }
 
-    public function test_draft_plan_referenced_by_any_user_cannot_be_deleted(): void
+    public function test_draft_plan_linked_to_any_user_cannot_be_deleted(): void
     {
         $admin = User::factory()->admin()->create();
         $withStudent = Plan::factory()->draft()->create();
@@ -62,22 +65,15 @@ class DeleteTest extends TestCase
         foreach ([$withStudent, $withGraduate, $withWithdrawn] as $plan) {
             $this->actingAs($admin)
                 ->get(route('admin.plans.show', $plan))
-                ->assertDontSee('このプランを削除しますか');
+                ->assertSee('このプランを削除しますか');
 
-            $this->actingAs($admin)->delete(route('admin.plans.destroy', $plan))->assertForbidden();
+            $this->actingAs($admin)
+                ->from(route('admin.plans.show', $plan))
+                ->delete(route('admin.plans.destroy', $plan))
+                ->assertRedirect(route('admin.plans.show', $plan))
+                ->assertSessionHas('error', 'このプランは受講者が紐づいているため削除できません。');
 
             $this->assertDatabaseHas('plans', ['id' => $plan->id]);
         }
-    }
-
-    public function test_draft_plan_referenced_by_plan_log_cannot_be_deleted(): void
-    {
-        $admin = User::factory()->admin()->create();
-        $plan = Plan::factory()->draft()->create();
-        UserPlanLog::factory()->create(['plan_id' => $plan->id]);
-
-        $this->actingAs($admin)->delete(route('admin.plans.destroy', $plan))->assertForbidden();
-
-        $this->assertDatabaseHas('plans', ['id' => $plan->id]);
     }
 }
