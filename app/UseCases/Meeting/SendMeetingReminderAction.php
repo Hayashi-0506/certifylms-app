@@ -7,25 +7,25 @@ namespace App\UseCases\Meeting;
 use App\Console\Commands\Mentoring\SendMeetingRemindersCommand;
 use App\Enums\MeetingReminderWindow;
 use App\Models\Meeting;
-use App\Models\MeetingReminder;
 use App\Models\User;
 use App\Notifications\MeetingReminderNotification;
 use App\Services\NotificationDispatcher;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 
 /**
  * 面談 1 件に、指定タイミング(前日 / 1 時間前)のリマインダーを送るユースケース。Schedule Command から呼ばれる。
  *
- * 重複配信防止(冪等):
- * 1. 面談行を lockForUpdate で取り直し、「予約済 かつ 時間帯が該当 かつ 未配信」を再確認する
+ * 当事者(受講生・担当コーチ)ごとに次の順で処理する。どちらかが未設定・削除済みなら、その分は飛ばして続ける。
+ * 1. 面談行を lockForUpdate で取り直し、「予約済 かつ 時間帯が該当」を再確認する
  *    (候補を取得してから処理するまでにキャンセルされた面談には送らない)
- * 2. meeting_reminders に (meeting_id, window) を insertOrIgnore で記録する。UNIQUE 制約により、
- *    コマンドが並行して起動しても記録できるのは 1 プロセスだけで、記録できたプロセスだけが送信する
- * 3. コミット後に当事者(受講生・担当コーチ)へ通知する。配信対象の絞り込み(受講中のみ)と
- *    送信失敗の握りつぶし(report)は NotificationDispatcher が担う
+ * 2. notifications テーブルを data->meeting_id と data->window で検索し、配信済みなら送らない
+ * 3. 通知する。配信対象の絞り込み(受講中のみ)と送信失敗の握りつぶし(report)は NotificationDispatcher が担う
  *
- * 送信より先に「配信済み」を記録するため、送信に失敗しても同じリマインダーは再送しない(二重配信を避けることを優先)。
+ * 送信に失敗した受信者には notifications の行が残らないため、次回の起動で 2 を通り、その人にだけ再送される。
+ *
+ * 業務イベントの通知と違い、送信もトランザクションの中で行う。面談行のロックを「配信済みの確認 → 送信 → 記録」の間
+ * 保持することで、コマンドが並行して起動しても(手動実行など withoutOverlapping が効かない場合も)二重に送らない。
  *
  * @see SendMeetingRemindersCommand
  */
@@ -34,47 +34,46 @@ final class SendMeetingReminderAction
     public function __construct(private readonly NotificationDispatcher $notifier) {}
 
     /**
-     * @return bool このプロセスで配信した(配信済みとして記録した)とき true。既に配信済み・対象外なら false
+     * @param CarbonInterface $now 時間帯の判定に使う時刻(コマンドの起動時刻)
+     *
+     * @return bool 当事者の 1 人以上に配信できたとき true。配信済み・対象外・全員の送信に失敗したときは false
      */
-    public function __invoke(Meeting $meeting, MeetingReminderWindow $window): bool
+    public function __invoke(Meeting $meeting, MeetingReminderWindow $window, CarbonInterface $now): bool
     {
-        $now = now();
+        $sent = 0;
 
-        $claimed = DB::transaction(function () use ($meeting, $window, $now): ?Meeting {
+        foreach ([$meeting->student, $meeting->coach] as $recipient) {
+            if ($recipient instanceof User) {
+                $sent += $this->sendTo($recipient, $meeting, $window, $now);
+            }
+        }
+
+        return $sent > 0;
+    }
+
+    private function sendTo(User $recipient, Meeting $meeting, MeetingReminderWindow $window, CarbonInterface $now): int
+    {
+        return DB::transaction(function () use ($recipient, $meeting, $window, $now): int {
             $locked = Meeting::query()
                 ->whereKey($meeting->id)
                 ->dueForReminder($window, $now)
                 ->lockForUpdate()
                 ->first();
-            if ($locked === null) {
-                return null;
+
+            if ($locked === null || $this->alreadySent($recipient, $locked, $window)) {
+                return 0;
             }
 
-            $inserted = MeetingReminder::query()->insertOrIgnore([
-                'id' => (string) Str::ulid(),
-                'meeting_id' => $locked->id,
-                'window' => $window->value,
-                'sent_at' => $now,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
-
-            return $inserted === 1 ? $locked : null;
+            return $this->notifier->send($recipient, new MeetingReminderNotification($locked, $window, $recipient));
         });
+    }
 
-        if ($claimed === null) {
-            return false;
-        }
-
-        $claimed->load(['student', 'coach']);
-
-        collect([$claimed->student, $claimed->coach])
-            ->filter(fn ($user) => $user instanceof User)
-            ->each(fn (User $recipient) => $this->notifier->send(
-                $recipient,
-                new MeetingReminderNotification($claimed, $window, $recipient),
-            ));
-
-        return true;
+    private function alreadySent(User $recipient, Meeting $meeting, MeetingReminderWindow $window): bool
+    {
+        return $recipient->notifications()
+            ->where('type', MeetingReminderNotification::class)
+            ->where('data->meeting_id', $meeting->id)
+            ->where('data->window', $window->value)
+            ->exists();
     }
 }

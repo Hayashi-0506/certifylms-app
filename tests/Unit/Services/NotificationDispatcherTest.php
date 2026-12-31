@@ -120,7 +120,7 @@ class NotificationDispatcherTest extends TestCase
                 return false;
             });
 
-        $dispatcher->send([$broken, $ok], $notification);
+        $this->assertSame(1, $dispatcher->send([$broken, $ok], $notification), '戻り値は送信に成功した人数');
 
         $this->assertNotEmpty($reported, '不正なメールアドレスへの送信失敗が report されていません');
         $this->assertSame(1, $ok->notifications()->count());

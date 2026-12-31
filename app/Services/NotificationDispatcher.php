@@ -30,21 +30,28 @@ final class NotificationDispatcher
 {
     /**
      * @param User|iterable<User|null>|null $recipients
+     *
+     * @return int 送信に成功した人数(配信対象外・送信失敗は含まない)
      */
-    public function send(User|iterable|null $recipients, AppNotification $notification, ?User $actor = null): void
+    public function send(User|iterable|null $recipients, AppNotification $notification, ?User $actor = null): int
     {
-        $this->eligibleRecipients($recipients, $actor)
-            ->each(function (User $recipient) use ($notification): void {
+        return $this->eligibleRecipients($recipients, $actor)
+            ->filter(function (User $recipient) use ($notification): bool {
                 try {
                     // notifications.id は ULID。Laravel 標準の UUID 採番に任せず、受信者ごとに採番してから送る
                     $personal = clone $notification;
                     $personal->id = strtolower((string) Str::ulid());
 
                     $recipient->notify($personal);
+
+                    return true;
                 } catch (Throwable $e) {
                     report($e);
+
+                    return false;
                 }
-            });
+            })
+            ->count();
     }
 
     public function isEligible(User $user): bool

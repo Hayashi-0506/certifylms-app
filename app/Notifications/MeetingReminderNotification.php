@@ -13,6 +13,9 @@ use App\Models\User;
  * 予約済み面談の事前リマインダー(前日 / 開始 1 時間前)を、面談の当事者(受講生・担当コーチ)へ知らせる通知。
  *
  * 本文に「相手の名前」を入れるため、受信者ごとにインスタンスを作って送る(受講生にはコーチ名、コーチには受講生名)。
+ *
+ * data には共通項目に加えて meeting_id / window を保存する。SendMeetingReminderAction がこの 2 つで
+ * notifications テーブルを検索し、同じ面談・同じタイミングを配信済みか判定する。
  */
 final class MeetingReminderNotification extends AppNotification
 {
@@ -21,6 +24,17 @@ final class MeetingReminderNotification extends AppNotification
         public readonly MeetingReminderWindow $window,
         public readonly User $recipient,
     ) {}
+
+    /**
+     * メールを先に送り、成功したときだけアプリ内通知(= 配信済みの記録)を残す。
+     * 先にアプリ内通知を残すと、メールの送信に失敗しても配信済みと判定され、次回の起動で再試行されないため。
+     *
+     * @return list<string>
+     */
+    public function via(object $notifiable): array
+    {
+        return ['mail', 'database'];
+    }
 
     public function type(): NotificationType
     {
@@ -52,6 +66,18 @@ final class MeetingReminderNotification extends AppNotification
     public function path(): string
     {
         return route('meetings.show', $this->meeting, false);
+    }
+
+    /**
+     * @return array{notification_type: string, title: string, message: string, url: string, meeting_id: string, window: string}
+     */
+    public function toArray(object $notifiable): array
+    {
+        return [
+            ...parent::toArray($notifiable),
+            'meeting_id' => $this->meeting->id,
+            'window' => $this->window->value,
+        ];
     }
 
     /**

@@ -7,7 +7,6 @@ namespace Tests\Feature\Commands;
 use App\Enums\MeetingReminderWindow;
 use App\Enums\MeetingStatus;
 use App\Models\Meeting;
-use App\Models\MeetingReminder;
 use App\Models\User;
 use App\Notifications\MeetingReminderNotification;
 use Carbon\Carbon;
@@ -15,6 +14,7 @@ use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -66,13 +66,14 @@ class SendMeetingRemindersCommandTest extends TestCase
 
                         return $notification->meeting->is($meeting)
                             && $notification->window === MeetingReminderWindow::Eve
-                            && $channels === ['database', 'mail']
+                            && $channels === ['mail', 'database']
                             && $data['notification_type'] === 'meeting_reminder'
-                            && $data['url'] === '/meetings/'.$meeting->id;
+                            && $data['url'] === '/meetings/'.$meeting->id
+                            && $data['meeting_id'] === $meeting->id
+                            && $data['window'] === 'eve';
                     },
                 );
             }
-            $this->assertDatabaseHas('meeting_reminders', ['meeting_id' => $meeting->id, 'window' => 'eve']);
         }
     }
 
@@ -91,19 +92,19 @@ class SendMeetingRemindersCommandTest extends TestCase
             ->assertExitCode(0);
 
         Notification::assertNothingSent();
-        $this->assertDatabaseCount('meeting_reminders', 0);
     }
 
-    public function test_one_hour_before_notifies_meetings_starting_within_60_minutes(): void
+    public function test_one_hour_before_notifies_only_meetings_starting_in_55_to_65_minutes(): void
     {
         Notification::fake();
         $this->travelTo(Carbon::parse('2026-12-20 13:00:00'));
         $due = $this->meetingAt('2026-12-20 14:00:00');
-        $this->meetingAt('2026-12-20 13:00:00'); // ちょうど開始(もう始まっている)
         $this->meetingAt('2026-12-20 12:00:00'); // 開始済み
+        $this->meetingAt('2026-12-20 13:54:00'); // 54 分後
+        $this->meetingAt('2026-12-20 14:06:00'); // 66 分後
         $this->meetingAt('2026-12-20 15:00:00'); // 2 時間後
         Meeting::factory()->canceled()->forCoach($this->coach)->forStudent($this->student)
-            ->create(['scheduled_at' => Carbon::parse('2026-12-20 13:30:00')]);
+            ->create(['scheduled_at' => Carbon::parse('2026-12-20 14:01:00')]);
 
         $this->artisan('notifications:send-meeting-reminders', ['--window' => 'one_hour_before'])
             ->expectsOutput('1 時間前リマインダーを 1 件の面談に配信しました。')
@@ -117,19 +118,71 @@ class SendMeetingRemindersCommandTest extends TestCase
                 fn (MeetingReminderNotification $n) => $n->meeting->is($due) && $n->window === MeetingReminderWindow::OneHourBefore,
             );
         }
-        $this->assertSame(1, MeetingReminder::query()->count());
     }
 
-    public function test_one_hour_before_picks_up_meeting_missed_by_previous_run(): void
+    /**
+     * 5 分ごとの起動が数秒ずれても、14:00 の面談は 65 / 60 / 55 分前の 3 回の起動で対象になり、その前後では対象にならない。
+     */
+    #[DataProvider('oneHourBeforeRuns')]
+    public function test_one_hour_before_targets_three_consecutive_runs(string $runAt, bool $expected): void
     {
         Notification::fake();
-        // 13:00 の起動が失敗し、13:15 の起動で 14:00 の面談を拾うケース
-        $this->travelTo(Carbon::parse('2026-12-20 13:15:00'));
-        $meeting = $this->meetingAt('2026-12-20 14:00:00');
+        $this->travelTo(Carbon::parse($runAt));
+        $this->meetingAt('2026-12-20 14:00:00');
 
         $this->artisan('notifications:send-meeting-reminders', ['--window' => 'one_hour_before'])->assertExitCode(0);
 
-        Notification::assertSentTo($this->student, MeetingReminderNotification::class, fn ($n) => $n->meeting->is($meeting));
+        Notification::assertSentToTimes($this->student, MeetingReminderNotification::class, $expected ? 1 : 0);
+    }
+
+    /**
+     * @return array<string, array{string, bool}>
+     */
+    public static function oneHourBeforeRuns(): array
+    {
+        return [
+            '70 分前' => ['2026-12-20 12:50:03', false],
+            '65 分前' => ['2026-12-20 12:55:03', true],
+            '60 分前' => ['2026-12-20 13:00:03', true],
+            '55 分前' => ['2026-12-20 13:05:03', true],
+            '50 分前' => ['2026-12-20 13:10:03', false],
+        ];
+    }
+
+    public function test_consecutive_one_hour_before_runs_send_only_once(): void
+    {
+        $this->meetingAt('2026-12-20 14:00:00');
+
+        foreach (['12:55:00', '13:00:00', '13:05:00'] as $time) {
+            $this->travelTo(Carbon::parse('2026-12-20 '.$time));
+            $this->artisan('notifications:send-meeting-reminders', ['--window' => 'one_hour_before'])->assertExitCode(0);
+        }
+
+        $this->assertSame(1, $this->student->notifications()->count());
+        $this->assertSame(1, $this->coach->notifications()->count());
+    }
+
+    public function test_failed_recipient_is_retried_on_next_run_without_resending_to_the_other(): void
+    {
+        $this->meetingAt('2026-12-20 14:00:00');
+        // 受講生へのメール送信だけが失敗する状態を作る
+        $this->student->update(['email' => 'not-an-email']);
+
+        $this->travelTo(Carbon::parse('2026-12-20 12:55:00'));
+        $this->artisan('notifications:send-meeting-reminders', ['--window' => 'one_hour_before'])
+            ->expectsOutput('1 時間前リマインダーを 1 件の面談に配信しました。')
+            ->assertExitCode(0);
+        $this->assertSame(0, $this->student->notifications()->count(), '送信に失敗した受信者が配信済みになっています');
+        $this->assertSame(1, $this->coach->notifications()->count());
+
+        $this->student->update(['email' => 'recovered@example.com']);
+        $this->travelTo(Carbon::parse('2026-12-20 13:00:00'));
+        $this->artisan('notifications:send-meeting-reminders', ['--window' => 'one_hour_before'])
+            ->expectsOutput('1 時間前リマインダーを 1 件の面談に配信しました。')
+            ->assertExitCode(0);
+
+        $this->assertSame(1, $this->student->notifications()->count());
+        $this->assertSame(1, $this->coach->notifications()->count());
     }
 
     public function test_rerun_does_not_send_duplicate_notifications(): void
@@ -145,35 +198,24 @@ class SendMeetingRemindersCommandTest extends TestCase
         $this->assertSame(1, $this->student->notifications()->count());
         $this->assertSame(1, $this->coach->notifications()->count());
         $this->assertSame('meeting_reminder', $this->student->notifications()->first()->data['notification_type']);
-        $this->assertSame(1, MeetingReminder::query()->where('meeting_id', $meeting->id)->count());
+        $this->assertSame($meeting->id, $this->student->notifications()->first()->data['meeting_id']);
+        $this->assertSame('eve', $this->student->notifications()->first()->data['window']);
     }
 
     public function test_eve_and_one_hour_before_are_sent_independently(): void
     {
-        Notification::fake();
-        $meeting = $this->meetingAt('2026-12-21 10:00:00');
+        $this->meetingAt('2026-12-21 10:00:00');
 
         $this->artisan('notifications:send-meeting-reminders', ['--window' => 'eve'])->assertExitCode(0);
         $this->travelTo(Carbon::parse('2026-12-21 09:00:00'));
         $this->artisan('notifications:send-meeting-reminders', ['--window' => 'one_hour_before'])->assertExitCode(0);
 
-        Notification::assertSentToTimes($this->student, MeetingReminderNotification::class, 2);
-        Notification::assertSentToTimes($this->coach, MeetingReminderNotification::class, 2);
-        $this->assertEqualsCanonicalizing(
-            ['eve', 'one_hour_before'],
-            MeetingReminder::query()->where('meeting_id', $meeting->id)->pluck('window')->map->value->all(),
-        );
-    }
-
-    public function test_meeting_already_marked_as_sent_is_skipped(): void
-    {
-        Notification::fake();
-        $meeting = $this->meetingAt('2026-12-21 10:00:00');
-        MeetingReminder::factory()->forMeeting($meeting)->window(MeetingReminderWindow::Eve)->create();
-
-        $this->artisan('notifications:send-meeting-reminders', ['--window' => 'eve'])->assertExitCode(0);
-
-        Notification::assertNothingSent();
+        foreach ([$this->student, $this->coach] as $recipient) {
+            $this->assertEqualsCanonicalizing(
+                ['eve', 'one_hour_before'],
+                $recipient->notifications()->get()->pluck('data.window')->all(),
+            );
+        }
     }
 
     public function test_ineligible_recipients_are_skipped(): void
@@ -212,8 +254,6 @@ class SendMeetingRemindersCommandTest extends TestCase
         $this->artisan('notifications:send-meeting-reminders', ['--window' => 'eve'])
             ->expectsOutput('前日リマインダーを 161 件の面談に配信しました。')
             ->assertExitCode(0);
-
-        $this->assertDatabaseCount('meeting_reminders', 161);
     }
 
     public function test_invalid_or_missing_window_fails_without_sending(): void
@@ -227,18 +267,21 @@ class SendMeetingRemindersCommandTest extends TestCase
         $this->artisan('notifications:send-meeting-reminders')->assertExitCode(2);
 
         Notification::assertNothingSent();
-        $this->assertDatabaseCount('meeting_reminders', 0);
     }
 
-    public function test_both_windows_are_scheduled(): void
+    public function test_both_windows_are_scheduled_without_overlapping(): void
     {
-        $events = collect(app(Schedule::class)->events())
-            ->mapWithKeys(fn (Event $event) => [(string) $event->command => $event->expression]);
+        $events = collect(app(Schedule::class)->events());
+        $find = fn (string $window): ?Event => $events->first(
+            fn (Event $event) => str_ends_with((string) $event->command, "notifications:send-meeting-reminders --window={$window}"),
+        );
 
-        $eve = $events->first(fn ($expression, $command) => str_ends_with($command, 'notifications:send-meeting-reminders --window=eve'), false);
-        $oneHour = $events->first(fn ($expression, $command) => str_ends_with($command, 'notifications:send-meeting-reminders --window=one_hour_before'), false);
-
-        $this->assertSame('0 18 * * *', $eve);
-        $this->assertSame('*/15 * * * *', $oneHour);
+        foreach (['eve' => '0 18 * * *', 'one_hour_before' => '*/5 * * * *'] as $window => $expression) {
+            $event = $find($window);
+            $this->assertNotNull($event, "{$window} のスケジュールが登録されていません");
+            $this->assertSame($expression, $event->expression);
+            $this->assertTrue($event->withoutOverlapping);
+            $this->assertSame(5, $event->expiresAt);
+        }
     }
 }
