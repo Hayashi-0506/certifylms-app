@@ -16,7 +16,7 @@ use Illuminate\Foundation\Http\FormRequest;
  * - meeting_count: 1〜100 回(unsignedSmallInteger)
  * - price: 0〜1,000,000 円(unsignedInteger)
  * - stripe_price_id: 255 文字(varchar(255))
- * - sort_order: 0〜9999(unsignedInteger。画面は数値入力のみのため 4 桁を上限とする)
+ * - sort_order: 0 以上(上限は設けない)
  */
 class StoreRequest extends FormRequest
 {
@@ -54,7 +54,7 @@ class StoreRequest extends FormRequest
             'meeting_count' => ['required', 'integer', 'min:1', 'max:100'],
             'price' => ['required', 'integer', 'min:0', 'max:1000000'],
             'stripe_price_id' => ['nullable', 'string', 'max:255'],
-            'sort_order' => ['nullable', 'integer', 'min:0', 'max:9999'],
+            'sort_order' => ['nullable', 'integer', 'min:0'],
         ];
     }
 

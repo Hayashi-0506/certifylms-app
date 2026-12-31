@@ -16,17 +16,34 @@ class IndexTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_admin_can_list_packs_in_sort_order(): void
+    public function test_lists_published_packs_first_then_by_sort_order(): void
     {
         $admin = User::factory()->admin()->create();
-        MeetingPack::factory()->published()->create(['name' => '10 回パック', 'sort_order' => 30]);
-        MeetingPack::factory()->published()->create(['name' => '1 回パック', 'sort_order' => 10]);
-        MeetingPack::factory()->draft()->create(['name' => '5 回パック', 'sort_order' => 20]);
+        MeetingPack::factory()->draft()->create(['name' => '下書き C', 'sort_order' => 3]);
+        MeetingPack::factory()->archived()->create(['name' => 'アーカイブ B', 'sort_order' => 2]);
+        MeetingPack::factory()->draft()->create(['name' => '下書き A', 'sort_order' => 1]);
+        MeetingPack::factory()->published()->create(['name' => '公開中 E', 'sort_order' => 30]);
+        MeetingPack::factory()->published()->create(['name' => '公開中 D', 'sort_order' => 10]);
 
-        $this->actingAs($admin)
+        $response = $this->actingAs($admin)
             ->get(route('admin.meeting-packs.index'))
-            ->assertOk()
-            ->assertSeeInOrder(['1 回パック', '5 回パック', '10 回パック']);
+            ->assertOk();
+
+        $this->assertSame(
+            ['公開中 D', '公開中 E', '下書き A', 'アーカイブ B', '下書き C'],
+            $response->viewData('plans')->pluck('name')->all(),
+        );
+    }
+
+    public function test_published_pack_comes_to_first_page_even_with_large_sort_order(): void
+    {
+        $admin = User::factory()->admin()->create();
+        MeetingPack::factory()->draft()->count(20)->create(['sort_order' => 0]);
+        $published = MeetingPack::factory()->published()->create(['sort_order' => 99999]);
+
+        $response = $this->actingAs($admin)->get(route('admin.meeting-packs.index'));
+
+        $this->assertTrue($response->viewData('plans')->first()->is($published));
     }
 
     public function test_filters_by_keyword_and_status(): void

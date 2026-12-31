@@ -89,6 +89,21 @@ class MeetingPack extends Model
     }
 
     /**
+     * 公開中を先頭に並べる(それ以外の状態どうしは順位を付けない)。後ろに ordered() を続けて使う。
+     *
+     * @param Builder<MeetingPack> $query
+     *
+     * @return Builder<MeetingPack>
+     */
+    public function scopePublishedFirst(Builder $query): Builder
+    {
+        return $query->orderByRaw(
+            'CASE WHEN meeting_packs.status = ? THEN 0 ELSE 1 END',
+            [MeetingPackStatus::Published->value],
+        );
+    }
+
+    /**
      * パック名の部分一致検索。LIKE のワイルドカード(% _)は利用者入力として文字どおりに扱う。
      *
      * @param Builder<MeetingPack> $query
