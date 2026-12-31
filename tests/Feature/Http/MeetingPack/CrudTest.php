@@ -117,7 +117,6 @@ class CrudTest extends TestCase
             'price 1,000,001' => ['price', 1000001],
             'stripe_price_id 256 文字' => ['stripe_price_id', str_repeat('a', 256)],
             'sort_order マイナス' => ['sort_order', -1],
-            'sort_order 10000' => ['sort_order', 10000],
         ];
     }
 
@@ -144,15 +143,33 @@ class CrudTest extends TestCase
                 'meeting_count' => 100,
                 'price' => 0,
                 'stripe_price_id' => str_repeat('a', 255),
-                'sort_order' => 9999,
+                'sort_order' => 0,
             ]))
             ->assertSessionHasNoErrors();
 
         $this->actingAs($admin)
-            ->post(route('admin.meeting-packs.store'), $this->validInput(['meeting_count' => 1, 'price' => 1000000, 'sort_order' => 0]))
+            ->post(route('admin.meeting-packs.store'), $this->validInput(['meeting_count' => 1, 'price' => 1000000]))
             ->assertSessionHasNoErrors();
 
         $this->assertDatabaseCount('meeting_packs', 2);
+    }
+
+    public function test_sort_order_has_no_upper_limit_on_store_and_update(): void
+    {
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($admin)
+            ->post(route('admin.meeting-packs.store'), $this->validInput(['sort_order' => 10000]))
+            ->assertSessionHasNoErrors();
+
+        $plan = MeetingPack::query()->sole();
+        $this->assertSame(10000, $plan->sort_order);
+
+        $this->actingAs($admin)
+            ->patch(route('admin.meeting-packs.update', $plan), $this->validInput(['sort_order' => 1000000]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(1000000, $plan->refresh()->sort_order);
     }
 
     public function test_admin_can_update_basic_info_without_changing_status(): void
