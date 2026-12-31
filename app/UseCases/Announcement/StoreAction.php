@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\UseCases\Announcement;
 
 use App\Enums\AnnouncementTargetType;
-use App\Exceptions\Announcement\AnnouncementNoRecipientsException;
 use App\Models\Announcement;
 use App\Models\User;
 use App\Notifications\AdminAnnouncementNotification;
@@ -17,8 +16,9 @@ use Illuminate\Support\Facades\DB;
  * 管理者お知らせを即時配信するユースケース。
  *
  * 1. 配信対象タイプから受講生集合を解決する(AnnouncementRecipientService)
- * 2. 対象が 0 人なら配信履歴を作らず 409(AnnouncementNoRecipientsException)
- * 3. 配信履歴(配信件数 = 対象人数、配信日時 = 現在)を作成し、コミット後に各受講生へ通知(アプリ内 + メール)を送る
+ * 2. 配信履歴(配信件数 = 対象人数、配信日時 = 現在)を作成し、コミット後に各受講生へ通知(アプリ内 + メール)を送る
+ *
+ * 対象が 0 人でもエラーにせず、配信件数 0 の履歴を配信日時つきで残す(誤操作の証跡)。通知は誰にも送らない。
  *
  * 送信は同期で行い、受信者ごとの送信失敗は NotificationDispatcher が report して残りの受信者へ送信を続ける。
  * 配信は不可逆のため、作成した履歴を後から更新することはない。
@@ -31,7 +31,7 @@ final class StoreAction
     ) {}
 
     /**
-     * @param array{title: string, body: string, target_type: string, target_certification_id?: string, target_user_id?: string} $validated
+     * @param array{title: string, body: string, target_type: string, target_certification_id?: string|null, target_user_id?: string|null} $validated
      */
     public function __invoke(User $admin, array $validated): Announcement
     {
@@ -40,10 +40,6 @@ final class StoreAction
         $userId = $targetType === AnnouncementTargetType::User ? $validated['target_user_id'] : null;
 
         $recipients = $this->recipientService->resolve($targetType, $certificationId, $userId);
-
-        if ($recipients->isEmpty()) {
-            throw new AnnouncementNoRecipientsException;
-        }
 
         $announcement = DB::transaction(fn () => Announcement::create([
             'title' => $validated['title'],

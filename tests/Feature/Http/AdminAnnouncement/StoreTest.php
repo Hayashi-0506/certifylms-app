@@ -17,7 +17,7 @@ use Tests\TestCase;
 
 /**
  * `POST /admin/announcements`(お知らせの配信)を検証する。
- * 配信対象 3 種類の宛先、配信履歴の記録、通知基盤(アプリ内通知 + メール)への配信、バリデーション、対象 0 人の 409。
+ * 配信対象 3 種類の宛先、配信履歴の記録、通知基盤(アプリ内通知 + メール)への配信、バリデーション、対象 0 人の配信。
  */
 class StoreTest extends TestCase
 {
@@ -76,12 +76,11 @@ class StoreTest extends TestCase
             'body' => '演習問題を追加しました。',
             'target_type' => 'certification',
             'target_certification_id' => $certification->id,
-            'target_user_id' => $other->id,
         ])->assertRedirect();
 
         $announcement = Announcement::sole();
         $this->assertSame($certification->id, $announcement->target_certification_id);
-        $this->assertNull($announcement->target_user_id, '選んだタイプに対応しない欄は保存しない');
+        $this->assertNull($announcement->target_user_id);
         $this->assertSame(1, $announcement->dispatched_count);
 
         Notification::assertSentTo($learning, AdminAnnouncementNotification::class);
@@ -102,7 +101,6 @@ class StoreTest extends TestCase
             'body' => '面談を予約してください。',
             'target_type' => 'user',
             'target_user_id' => $target->id,
-            'target_certification_id' => Certification::factory()->published()->create()->id,
         ])->assertRedirect();
 
         $announcement = Announcement::sole();
@@ -146,26 +144,110 @@ class StoreTest extends TestCase
             ->assertSee(str_repeat('長い本文です。', 30));
     }
 
-    public function test_no_recipients_returns_conflict_without_creating_history(): void
+    public function test_no_recipients_records_history_with_zero_count(): void
     {
         Notification::fake();
+        $this->freezeSecond();
         $admin = User::factory()->admin()->create();
         $certification = Certification::factory()->published()->create();
         Enrollment::factory()->passed()->create(['certification_id' => $certification->id]);
 
-        $this->actingAs($admin)
-            ->from(route('admin.announcements.create'))
+        $response = $this->actingAs($admin)
             ->post(route('admin.announcements.store'), [
                 'title' => '教材更新のお知らせ',
                 'body' => '本文',
                 'target_type' => 'certification',
                 'target_certification_id' => $certification->id,
-            ])
-            ->assertRedirect(route('admin.announcements.create'))
-            ->assertSessionHas('error', '配信対象に該当する受講中の受講生がいないため、配信できませんでした。');
+            ]);
 
+        $announcement = Announcement::sole();
+        $response->assertRedirect(route('admin.announcements.show', $announcement))
+            ->assertSessionHas('success', 'お知らせを 0 名に配信しました。');
+
+        $this->assertSame(0, $announcement->dispatched_count);
+        $this->assertTrue($announcement->dispatched_at->equalTo(now()));
+        $this->assertSame($certification->id, $announcement->target_certification_id);
+        $this->assertSame($admin->id, $announcement->created_by_user_id);
+        Notification::assertNothingSent();
+
+        $this->actingAs($admin)
+            ->get(route('admin.announcements.show', $announcement))
+            ->assertOk()
+            ->assertSee('0 件')
+            ->assertSee(now()->format('Y/m/d H:i'));
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: list<string>}>
+     */
+    public static function prohibitedTargets(): array
+    {
+        return [
+            '全受講生に対象資格' => ['all_students', ['target_certification_id']],
+            '全受講生に対象受講生' => ['all_students', ['target_user_id']],
+            '全受講生に両方' => ['all_students', ['target_certification_id', 'target_user_id']],
+            '資格指定に対象受講生' => ['certification', ['target_user_id']],
+            'ユーザー指定に対象資格' => ['user', ['target_certification_id']],
+        ];
+    }
+
+    /**
+     * @param list<string> $prohibited
+     */
+    #[DataProvider('prohibitedTargets')]
+    public function test_target_of_other_type_is_rejected_and_reset_on_the_form(string $targetType, array $prohibited): void
+    {
+        Notification::fake();
+        $admin = User::factory()->admin()->create();
+        $ids = [
+            'target_certification_id' => Certification::factory()->published()->create()->id,
+            'target_user_id' => User::factory()->student()->inProgress()->create()->id,
+        ];
+        $messages = [
+            'target_certification_id' => '配信対象 が 資格指定 以外の場合、対象資格 は指定できません。',
+            'target_user_id' => '配信対象 が ユーザー指定 以外の場合、対象受講生 は指定できません。',
+        ];
+        $allowed = ['certification' => ['target_certification_id'], 'user' => ['target_user_id']][$targetType] ?? [];
+        $sent = array_intersect_key($ids, array_flip([...$allowed, ...$prohibited]));
+
+        $this->actingAs($admin)
+            ->from(route('admin.announcements.create'))
+            ->post(route('admin.announcements.store'), ['title' => 'タイトル', 'body' => '本文', 'target_type' => $targetType] + $sent)
+            ->assertRedirect(route('admin.announcements.create'))
+            ->assertSessionHasErrors(array_intersect_key($messages, array_flip($prohibited)));
+
+        $this->assertSame($prohibited, session('errors')->keys(), '選んだタイプの欄はエラーにならない');
         $this->assertDatabaseCount('announcements', 0);
         Notification::assertNothingSent();
+
+        // 作成画面に戻ると、指定できない欄は未選択に戻り、選んだタイプの欄は選択を保つ(そのまま再送信できる)
+        $page = $this->actingAs($admin)->get(route('admin.announcements.create'))->assertOk();
+        foreach ($prohibited as $field) {
+            $page->assertSee($messages[$field])
+                ->assertDontSee('value="'.$ids[$field].'" selected', false);
+        }
+        foreach ($allowed as $field) {
+            $page->assertSee('value="'.$ids[$field].'" selected', false);
+        }
+    }
+
+    public function test_empty_target_of_other_type_is_accepted(): void
+    {
+        Notification::fake();
+        $student = User::factory()->student()->inProgress()->create();
+
+        $this->actingAs(User::factory()->admin()->create())
+            ->post(route('admin.announcements.store'), [
+                'title' => 'タイトル',
+                'body' => '本文',
+                'target_type' => 'user',
+                'target_user_id' => $student->id,
+                'target_certification_id' => '',
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $this->assertNull(Announcement::sole()->target_certification_id);
     }
 
     /**
@@ -179,9 +261,9 @@ class StoreTest extends TestCase
             '本文未入力' => [['body' => ''], 'body', '本文 を入力してください。'],
             '本文 5001 文字' => [['body' => str_repeat('あ', 5001)], 'body', '本文 は 5000 文字以内で入力してください。'],
             '配信対象未選択' => [['target_type' => ''], 'target_type', '配信対象 を入力してください。'],
-            '資格指定で資格未選択' => [['target_type' => 'certification'], 'target_certification_id', '対象資格 を入力してください。'],
+            '資格指定で資格未選択' => [['target_type' => 'certification'], 'target_certification_id', '配信対象 が 資格指定 の場合、対象資格 を入力してください。'],
             '資格指定で不正な ID' => [['target_type' => 'certification', 'target_certification_id' => 'abc'], 'target_certification_id', '対象資格 は有効な ULID 形式で指定してください。'],
-            'ユーザー指定で受講生未選択' => [['target_type' => 'user'], 'target_user_id', '対象受講生 を入力してください。'],
+            'ユーザー指定で受講生未選択' => [['target_type' => 'user'], 'target_user_id', '配信対象 が ユーザー指定 の場合、対象受講生 を入力してください。'],
         ];
     }
 
