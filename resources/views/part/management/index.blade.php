@@ -40,13 +40,14 @@
             </x-card>
         </div>
     @else
-        <div class="mt-6 space-y-4" id="parts-list" data-reorder-endpoint="{{ route('admin.certifications.parts.reorder', $certification) }}">
+        <p class="mt-6 text-xs text-ink-500" data-reorder-status role="status">カードをドラッグすると、並び順を変更できます。</p>
+        <div class="mt-2 space-y-4" id="parts-list" data-reorder-endpoint="{{ route('admin.certifications.parts.reorder', $certification) }}">
             @foreach ($parts as $part)
                 <x-card padding="md" data-reorder-id="{{ $part->id }}">
                     <div class="flex items-start justify-between gap-4">
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-3 flex-wrap">
-                                <span class="text-xs font-mono text-ink-500 tabular-nums">#{{ $part->order }}</span>
+                                <span class="text-xs font-mono text-ink-500 tabular-nums" data-reorder-number>#{{ $part->order }}</span>
                                 <a href="{{ route('admin.parts.show', $part) }}"
                                    class="text-lg font-semibold text-ink-900 hover:text-primary-700 transition-colors">
                                     {{ $part->title }}
@@ -102,3 +103,7 @@
         </x-slot:footer>
     </x-modal>
 @endsection
+
+@push('scripts')
+    @vite('resources/js/content-management/reorder.js')
+@endpush

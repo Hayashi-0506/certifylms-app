@@ -89,9 +89,14 @@ class SectionController extends Controller
             ->with('success', 'Sectionを下書きに戻しました。');
     }
 
-    public function reorder(Chapter $chapter, ReorderRequest $request, ReorderAction $action): RedirectResponse
+    public function reorder(Chapter $chapter, ReorderRequest $request, ReorderAction $action): JsonResponse|RedirectResponse
     {
         $action($chapter, $request->validated()['ids']);
+
+        // 画面のドラッグ操作(reorder.js)は JSON で受け取る。リダイレクトを返すと、fetch が PATCH のまま遷移先を呼んで失敗する
+        if ($request->expectsJson()) {
+            return response()->json(['message' => '並び順を更新しました。']);
+        }
 
         return redirect()
             ->route('admin.chapters.show', $chapter)
