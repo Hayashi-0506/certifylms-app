@@ -9,6 +9,7 @@ use App\Models\MockExam;
 use App\Models\MockExamSession;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class CrudTest extends TestCase
@@ -102,6 +103,97 @@ class CrudTest extends TestCase
         $this->assertSame('改題後', $mockExam->title);
         $this->assertSame(80, $mockExam->passing_score);
         $this->assertSame($originalCertId, $mockExam->certification_id);
+    }
+
+    #[DataProvider('outOfRangePassingScores')]
+    public function test_store_rejects_out_of_range_passing_score(int $score, string $message): void
+    {
+        $admin = User::factory()->admin()->create();
+        $cert = Certification::factory()->published()->create();
+
+        $this->actingAs($admin)
+            ->from(route('admin.mock-exams.create'))
+            ->post(route('admin.mock-exams.store'), [
+                'certification_id' => $cert->id,
+                'title' => '第 1 回',
+                'order' => 0,
+                'passing_score' => $score,
+            ])
+            ->assertRedirect(route('admin.mock-exams.create'))
+            ->assertSessionHasErrors(['passing_score' => $message]);
+
+        $this->assertDatabaseCount('mock_exams', 0);
+    }
+
+    #[DataProvider('outOfRangePassingScores')]
+    public function test_update_rejects_out_of_range_passing_score(int $score, string $message): void
+    {
+        $admin = User::factory()->admin()->create();
+        $mockExam = MockExam::factory()->passingScore(60)->create();
+
+        $this->actingAs($admin)
+            ->from(route('admin.mock-exams.edit', $mockExam))
+            ->put(route('admin.mock-exams.update', $mockExam), [
+                'title' => '改題後',
+                'order' => 0,
+                'passing_score' => $score,
+            ])
+            ->assertRedirect(route('admin.mock-exams.edit', $mockExam))
+            ->assertSessionHasErrors(['passing_score' => $message]);
+
+        $this->assertSame(60, $mockExam->refresh()->passing_score);
+        $this->assertNotSame('改題後', $mockExam->title);
+    }
+
+    /**
+     * @return array<string, array{0: int, 1: string}>
+     */
+    public static function outOfRangePassingScores(): array
+    {
+        return [
+            '下限未満の 0' => [0, '合格点(%) は 1 以上の値を指定してください。'],
+            '上限超過の 101' => [101, '合格点(%) は 100 以下の値を指定してください。'],
+            'バグ票の 150' => [150, '合格点(%) は 100 以下の値を指定してください。'],
+            'DB の型も超える 256' => [256, '合格点(%) は 100 以下の値を指定してください。'],
+        ];
+    }
+
+    #[DataProvider('boundaryPassingScores')]
+    public function test_store_and_update_accept_boundary_passing_score(int $score): void
+    {
+        $admin = User::factory()->admin()->create();
+        $cert = Certification::factory()->published()->create();
+
+        $this->actingAs($admin)
+            ->post(route('admin.mock-exams.store'), [
+                'certification_id' => $cert->id,
+                'title' => '第 1 回',
+                'order' => 0,
+                'passing_score' => $score,
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame($score, MockExam::firstOrFail()->passing_score);
+
+        $mockExam = MockExam::factory()->passingScore(60)->create();
+
+        $this->actingAs($admin)
+            ->put(route('admin.mock-exams.update', $mockExam), [
+                'title' => '改題後',
+                'order' => 0,
+                'passing_score' => $score,
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame($score, $mockExam->refresh()->passing_score);
+    }
+
+    /**
+     * @return array<string, array{0: int}>
+     */
+    public static function boundaryPassingScores(): array
+    {
+        return ['下限 1' => [1], '上限 100' => [100]];
     }
 
     public function test_destroy_rejects_published_mock_exam(): void
