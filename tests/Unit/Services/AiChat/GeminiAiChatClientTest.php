@@ -11,11 +11,14 @@ use App\Services\AiChat\TitleGenerator;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
 /**
  * Gemini API(generateContent)とのやり取りを Http::fake で再現して検証する。
  */
+#[Group('external-api')]
 class GeminiAiChatClientTest extends TestCase
 {
     private const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent';
@@ -107,6 +110,101 @@ class GeminiAiChatClientTest extends TestCase
             $this->assertSame(429, $e->upstreamStatus);
             $this->assertSame('HTTP 429: Resource exhausted', $e->detail());
         }
+    }
+
+    /**
+     * @return array<string, array{0: int}>
+     */
+    public static function temporaryErrors(): array
+    {
+        return [
+            '利用枠の超過(429)' => [429],
+            '内部エラー(500)' => [500],
+            '過負荷(503)' => [503],
+        ];
+    }
+
+    #[DataProvider('temporaryErrors')]
+    public function test_next_call_succeeds_after_temporary_error(int $status): void
+    {
+        Http::fake([self::ENDPOINT => Http::sequence()
+            ->push(['error' => ['code' => $status, 'message' => 'Try again later']], $status)
+            ->push($this->okBody())]);
+        $client = $this->client();
+
+        try {
+            $client->generate('', [['role' => 'user', 'text' => 'Q']]);
+            $this->fail('例外が発生しませんでした');
+        } catch (AiChatLlmException $e) {
+            $this->assertSame($status, $e->upstreamStatus);
+        }
+        // クライアントは自動では再試行しない(送り直すかどうかは呼び出し側が決める)
+        Http::assertSentCount(1);
+
+        $this->assertSame('回答です', $client->generate('', [['role' => 'user', 'text' => 'Q']])->text);
+        Http::assertSentCount(2);
+    }
+
+    public function test_error_without_json_body_has_default_message(): void
+    {
+        Http::fake([self::ENDPOINT => Http::response('<html>Bad Gateway</html>', 502)]);
+
+        try {
+            $this->client()->generate('', [['role' => 'user', 'text' => 'Q']]);
+            $this->fail('例外が発生しませんでした');
+        } catch (AiChatLlmException $e) {
+            $this->assertSame('HTTP 502: Gemini API がエラーを返しました。', $e->detail());
+        }
+    }
+
+    /**
+     * @return array<string, array{0: mixed}>
+     */
+    public static function emptyAnswers(): array
+    {
+        return [
+            '本文のない 200' => [''],
+            '候補が 0 件' => [['candidates' => []]],
+            'content なし(トークン上限)' => [['candidates' => [['finishReason' => 'MAX_TOKENS']]]],
+            '空白だけ' => [['candidates' => [['content' => ['parts' => [['text' => " \n "]]], 'finishReason' => 'STOP']]]],
+            '思考過程だけ' => [['candidates' => [['content' => ['parts' => [['text' => '考え中…', 'thought' => true]]], 'finishReason' => 'STOP']]]],
+        ];
+    }
+
+    #[DataProvider('emptyAnswers')]
+    public function test_successful_status_with_empty_answer_is_failure(mixed $body): void
+    {
+        Http::fake([self::ENDPOINT => Http::response($body)]);
+
+        $this->expectException(AiChatLlmException::class);
+        $this->client()->generate('', [['role' => 'user', 'text' => 'Q']]);
+    }
+
+    public function test_answer_without_usage_metadata_is_accepted(): void
+    {
+        Http::fake([self::ENDPOINT => Http::response(['candidates' => [['content' => ['parts' => [['text' => '回答です']]]]]])]);
+
+        $reply = $this->client()->generate('', [['role' => 'user', 'text' => 'Q']]);
+
+        $this->assertSame('回答です', $reply->text);
+        $this->assertSame('gemini-2.5-flash-lite', $reply->model);
+        $this->assertNull($reply->inputTokens);
+        $this->assertNull($reply->outputTokens);
+        $this->assertNull($reply->finishReason);
+    }
+
+    public function test_request_has_timeout(): void
+    {
+        $timeout = null;
+        Http::fake(function (Request $request, array $options) use (&$timeout) {
+            $timeout = $options['timeout'];
+
+            return Http::response($this->okBody());
+        });
+
+        $this->client()->generate('', [['role' => 'user', 'text' => 'Q']]);
+
+        $this->assertSame(30, $timeout);
     }
 
     public function test_connection_failure_becomes_exception_without_status(): void

@@ -43,20 +43,38 @@ trait StripeTestHelpers
     }
 
     /**
-     * Stripe と同じ形式で署名した通知(Webhook)を送る。
+     * Stripe-Signature ヘッダの値を、Stripe と同じ形式(HMAC-SHA256)で作る。
+     */
+    protected function stripeSignature(string $payload, ?string $secret = 'whsec_test_secret', ?int $timestamp = null): string
+    {
+        $timestamp ??= time();
+
+        return "t={$timestamp},v1=".hash_hmac('sha256', "{$timestamp}.{$payload}", (string) $secret);
+    }
+
+    /**
+     * 正しく署名した通知(Webhook)を送る。シークレットとタイムスタンプは差し替えられる。
      *
      * @param array<string, mixed> $event
      */
     protected function postStripeWebhook(array $event, ?string $secret = 'whsec_test_secret', ?int $timestamp = null): TestResponse
     {
         $payload = json_encode($event, JSON_THROW_ON_ERROR);
-        $timestamp ??= time();
-        $signature = hash_hmac('sha256', "{$timestamp}.{$payload}", (string) $secret);
 
-        return $this->call('POST', route('webhooks.stripe'), [], [], [], [
-            'CONTENT_TYPE' => 'application/json',
-            'HTTP_STRIPE_SIGNATURE' => "t={$timestamp},v1={$signature}",
-        ], $payload);
+        return $this->postRawStripeWebhook($payload, $this->stripeSignature($payload, $secret, $timestamp));
+    }
+
+    /**
+     * 本文と署名をそのまま送る(不正な署名・署名の欠落の再現用)。$signature が null なら署名ヘッダを付けない。
+     */
+    protected function postRawStripeWebhook(string $payload, ?string $signature): TestResponse
+    {
+        $server = ['CONTENT_TYPE' => 'application/json'];
+        if ($signature !== null) {
+            $server['HTTP_STRIPE_SIGNATURE'] = $signature;
+        }
+
+        return $this->call('POST', route('webhooks.stripe'), [], [], [], $server, $payload);
     }
 
     /**

@@ -10,6 +10,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\RouteCollection;
 use Illuminate\Support\Facades\Route;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\Support\AiChatTestHelpers;
 use Tests\TestCase;
 
@@ -21,6 +22,7 @@ use Tests\TestCase;
  * - 機能スイッチ OFF: ルートが登録されず全ルート 404、ウィジェットとサイドバーの入口も出ない
  * - ウィジェットは学習中の受講生にだけ、AI 相談の画面以外で出る
  */
+#[Group('external-api')]
 class AiChatAccessTest extends TestCase
 {
     use AiChatTestHelpers, RefreshDatabase;

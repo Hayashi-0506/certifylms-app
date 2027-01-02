@@ -144,7 +144,17 @@ http://localhost:8000 にアクセスし、下記の[ログインアカウント
 ```bash
 sail artisan test                  # 全テスト実行
 sail artisan test --filter=Xxx    # クラス名・メソッド名で絞り込み
+sail artisan test --group=external-api            # 外部 API 連携（Google カレンダー / Gemini / Stripe）のテストだけ実行
+sail artisan test --exclude-group=external-api    # 外部 API 連携のテストを除いて実行
 ```
+
+テスト中は、外部 API へ実際に通信しません。モックしていない通信が起きると、送信の直前で止めてテストを失敗させます（`tests/Support/PreventsExternalRequests.php`）。外部 API 連携のテストを追加するときは、クラスに `#[Group('external-api')]` を付けてください。
+
+| 連携 | 通信部分のテスト | 利用する側のテスト |
+|---|---|---|
+| Google カレンダー | Guzzle の `MockHandler` | `GoogleCalendarClient` を `FakeGoogleCalendarClient` か Mockery で差し替え |
+| Gemini | `Http::fake()` | `AiChatLlmClient` を `FakeAiChatClient` で差し替え |
+| Stripe の通知 | `StripeTestHelpers` で署名を付けて送信 | 同左 |
 
 ## コード整形
 

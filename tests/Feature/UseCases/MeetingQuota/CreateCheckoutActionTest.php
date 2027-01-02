@@ -11,12 +11,14 @@ use App\Models\Payment;
 use App\Models\User;
 use App\UseCases\MeetingQuota\CreateCheckoutAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\Support\StripeTestHelpers;
 use Tests\TestCase;
 
 /**
  * CreateCheckoutAction が、CheckoutRequest の検証を通らなくても自分で状態を確かめること(二重防御)を検証する。
  */
+#[Group('external-api')]
 class CreateCheckoutActionTest extends TestCase
 {
     use RefreshDatabase, StripeTestHelpers;

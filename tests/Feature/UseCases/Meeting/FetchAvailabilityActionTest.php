@@ -8,9 +8,11 @@ use App\Models\Certification;
 use App\Models\Meeting;
 use App\UseCases\Meeting\FetchAvailabilityAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\Support\MeetingTestHelpers;
 use Tests\TestCase;
 
+#[Group('external-api')]
 class FetchAvailabilityActionTest extends TestCase
 {
     use MeetingTestHelpers;

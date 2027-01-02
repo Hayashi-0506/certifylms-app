@@ -21,10 +21,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
 use Tests\Support\MeetingTestHelpers;
 use Tests\TestCase;
 
+#[Group('external-api')]
 class CancelActionTest extends TestCase
 {
     use MeetingTestHelpers;

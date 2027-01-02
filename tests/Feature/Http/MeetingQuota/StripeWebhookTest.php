@@ -10,10 +10,12 @@ use App\Http\Middleware\VerifyCsrfToken;
 use App\Models\MeetingPack;
 use App\Models\MeetingQuotaTransaction;
 use App\Models\Payment;
+use Closure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
+use RuntimeException;
 use Tests\Support\StripeTestHelpers;
 use Tests\TestCase;
 
@@ -27,6 +29,7 @@ use Tests\TestCase;
  * - カードを拒否された後、同じ決済画面で支払えたときは、失敗から完了に変えて加算する
  * - 想定外の通知(対象外のイベント・本アプリにない決済)は 200 で受け流す
  */
+#[Group('external-api')]
 class StripeWebhookTest extends TestCase
 {
     use RefreshDatabase, StripeTestHelpers;
@@ -88,6 +91,50 @@ class StripeWebhookTest extends TestCase
         $this->postStripeWebhook($event)->assertOk()->assertJson(['outcome' => 'ignored']);
         $this->postStripeWebhook($event)->assertOk()->assertJson(['outcome' => 'ignored']);
 
+        $this->assertSame($before + 5, $this->remaining($payment->user));
+        $this->assertSame(1, MeetingQuotaTransaction::query()->count());
+    }
+
+    public function test_different_events_for_the_same_session_add_quota_only_once(): void
+    {
+        // Stripe は、同じ決済の通知を別のイベント ID で送ることがある
+        $payment = $this->pendingPayment(5);
+        $before = $this->remaining($payment->user);
+
+        $this->postStripeWebhook($this->checkoutSessionEvent($payment, eventId: 'evt_first'))->assertOk()->assertJson(['outcome' => 'processed']);
+        $paidAt = $payment->refresh()->paid_at;
+        $this->travel(1)->hours();
+        $second = $this->checkoutSessionEvent($payment, overrides: ['payment_intent' => 'pi_other'], eventId: 'evt_second');
+        $this->postStripeWebhook($second)->assertOk()->assertJson(['outcome' => 'ignored']);
+
+        $payment->refresh();
+        $this->assertSame('pi_test_'.$payment->id, $payment->stripe_payment_intent_id);
+        $this->assertTrue($paidAt->equalTo($payment->paid_at));
+        $this->assertSame($before + 5, $this->remaining($payment->user));
+        $this->assertSame(1, MeetingQuotaTransaction::query()->count());
+    }
+
+    public function test_event_redelivered_after_processing_failure_adds_quota_once(): void
+    {
+        $payment = $this->pendingPayment(5);
+        $before = $this->remaining($payment->user);
+        $event = $this->checkoutSessionEvent($payment, eventId: 'evt_retry');
+        $failing = true;
+        MeetingQuotaTransaction::creating(function () use (&$failing): void {
+            if ($failing) {
+                throw new RuntimeException('残数の加算に失敗');
+            }
+        });
+
+        // 途中で失敗したら 500 を返し(Stripe が再送する)、購入は決済待ちのまま残る
+        $this->postStripeWebhook($event)->assertStatus(500);
+        $this->assertSame(PaymentStatus::Pending, $payment->refresh()->status);
+        $this->assertSame($before, $this->remaining($payment->user));
+
+        $failing = false;
+        $this->postStripeWebhook($event)->assertOk()->assertJson(['outcome' => 'processed']);
+        $this->postStripeWebhook($event)->assertOk()->assertJson(['outcome' => 'ignored']);
+        $this->assertSame(PaymentStatus::Succeeded, $payment->refresh()->status);
         $this->assertSame($before + 5, $this->remaining($payment->user));
         $this->assertSame(1, MeetingQuotaTransaction::query()->count());
     }
@@ -220,38 +267,81 @@ class StripeWebhookTest extends TestCase
     }
 
     /**
-     * @return array<string, array{0: string}>
+     * 正しい本文から、不正な [本文, 署名ヘッダ] を作る。
+     *
+     * @return array<string, array{0: Closure(self, string): array{0: string, 1: string|null}}>
      */
     public static function invalidSignatures(): array
     {
         return [
-            'no header' => ['none'],
-            'wrong secret' => ['wrong-secret'],
-            'tampered body' => ['tampered'],
-            'too old' => ['old'],
-            'malformed header' => ['malformed'],
+            '署名ヘッダなし' => [fn (self $t, string $payload) => [$payload, null]],
+            '署名ヘッダが空' => [fn (self $t, string $payload) => [$payload, '']],
+            '署名ヘッダの形式が違う' => [fn (self $t, string $payload) => [$payload, 'garbage']],
+            '別のシークレットで署名' => [fn (self $t, string $payload) => [$payload, $t->stripeSignature($payload, 'whsec_attacker')]],
+            '署名した後で本文を改ざん' => [fn (self $t, string $payload) => [
+                str_replace('"amount_total":12000', '"amount_total":1', $payload),
+                $t->stripeSignature($payload),
+            ]],
+            '許容誤差より古い' => [fn (self $t, string $payload) => [$payload, $t->stripeSignature($payload, timestamp: time() - 301)]],
+            '許容誤差より未来' => [fn (self $t, string $payload) => [$payload, $t->stripeSignature($payload, timestamp: time() + 330)]],
+            '古い署名のタイムスタンプだけを書き換え' => [fn (self $t, string $payload) => [
+                $payload,
+                str_replace('t='.(time() - 3600), 't='.time(), $t->stripeSignature($payload, timestamp: time() - 3600)),
+            ]],
+            '対応していない方式(v0)の署名だけ' => [fn (self $t, string $payload) => [$payload, str_replace('v1=', 'v0=', $t->stripeSignature($payload))]],
         ];
     }
 
+    /**
+     * @param Closure(self, string): array{0: string, 1: string|null} $forge
+     */
     #[DataProvider('invalidSignatures')]
-    public function test_invalid_signature_is_rejected_without_changes(string $kind): void
+    public function test_invalid_signature_is_rejected_without_changes(Closure $forge): void
     {
         $payment = $this->pendingPayment(5);
         $before = $this->remaining($payment->user);
-        $event = $this->checkoutSessionEvent($payment);
+        $payload = json_encode($this->checkoutSessionEvent($payment), JSON_THROW_ON_ERROR);
 
-        $response = match ($kind) {
-            'none' => $this->call('POST', route('webhooks.stripe'), [], [], [], ['CONTENT_TYPE' => 'application/json'], json_encode($event)),
-            'wrong-secret' => $this->postStripeWebhook($event, 'whsec_attacker'),
-            'tampered' => $this->postTamperedWebhook($event),
-            'old' => $this->postStripeWebhook($event, timestamp: time() - 301),
-            'malformed' => $this->call('POST', route('webhooks.stripe'), [], [], [], ['CONTENT_TYPE' => 'application/json', 'HTTP_STRIPE_SIGNATURE' => 'garbage'], json_encode($event)),
-        };
-
-        $response->assertStatus(400)->assertJson(['message' => 'Invalid signature.']);
+        $this->postRawStripeWebhook(...$forge($this, $payload))
+            ->assertStatus(400)
+            ->assertExactJson(['message' => 'Invalid signature.']);
 
         $this->assertSame(PaymentStatus::Pending, $payment->refresh()->status);
         $this->assertSame($before, $this->remaining($payment->user));
+        $this->assertSame(0, MeetingQuotaTransaction::query()->count());
+
+        // 拒否した通知が、後から届く正規の通知の処理を妨げない
+        $this->postRawStripeWebhook($payload, $this->stripeSignature($payload))->assertOk()->assertJson(['outcome' => 'processed']);
+        $this->assertSame($before + 5, $this->remaining($payment->user));
+    }
+
+    public function test_signature_within_tolerance_is_accepted(): void
+    {
+        $payment = $this->pendingPayment();
+
+        // 許容誤差は 300 秒。テスト中に秒が進んでも結果が変わらないよう、少し内側で確かめる
+        $this->postStripeWebhook($this->checkoutSessionEvent($payment), timestamp: time() - 280)
+            ->assertOk()
+            ->assertJson(['outcome' => 'processed']);
+    }
+
+    public function test_one_valid_signature_is_enough_while_secret_is_being_rotated(): void
+    {
+        // シークレットの入れ替え中は、新旧 2 つのシークレットによる署名が並んで届く
+        $payment = $this->pendingPayment();
+        $payload = json_encode($this->checkoutSessionEvent($payment), JSON_THROW_ON_ERROR);
+        $timestamp = time();
+        $other = hash_hmac('sha256', "{$timestamp}.{$payload}", 'whsec_rotated');
+        $valid = hash_hmac('sha256', "{$timestamp}.{$payload}", 'whsec_test_secret');
+
+        $this->postRawStripeWebhook($payload, "t={$timestamp},v1={$other},v1={$valid}")
+            ->assertOk()
+            ->assertJson(['outcome' => 'processed']);
+    }
+
+    public function test_signed_but_non_json_body_is_rejected(): void
+    {
+        $this->postRawStripeWebhook('not-json', $this->stripeSignature('not-json'))->assertStatus(400);
     }
 
     public function test_all_webhooks_are_rejected_when_secret_is_not_configured(): void
@@ -314,23 +404,5 @@ class StripeWebhookTest extends TestCase
         return $type === 'payment_intent.payment_failed'
             ? $this->paymentFailedEvent($payment)
             : $this->checkoutSessionEvent($payment, $type, ['status' => 'expired', 'payment_status' => 'unpaid']);
-    }
-
-    /**
-     * 正しく署名した後で本文を書き換えた通知を送る。
-     *
-     * @param array<string, mixed> $event
-     */
-    private function postTamperedWebhook(array $event): TestResponse
-    {
-        $payload = json_encode($event, JSON_THROW_ON_ERROR);
-        $timestamp = time();
-        $signature = hash_hmac('sha256', "{$timestamp}.{$payload}", 'whsec_test_secret');
-        $tampered = str_replace('"amount_total":12000', '"amount_total":1', $payload);
-
-        return $this->call('POST', route('webhooks.stripe'), [], [], [], [
-            'CONTENT_TYPE' => 'application/json',
-            'HTTP_STRIPE_SIGNATURE' => "t={$timestamp},v1={$signature}",
-        ], $tampered);
     }
 }

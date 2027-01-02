@@ -33,9 +33,12 @@
         <env name="AI_CHAT_ENABLED" value="true"/>
         <env name="GEMINI_API_KEY" value=""/>
         <env name="BCRYPT_ROUNDS" value="4"/>
+        <env name="BROADCAST_DRIVER" value="log"/>
         <env name="CACHE_DRIVER" value="array"/>
         <env name="DB_DATABASE" value="testing"/>
         <env name="GOOGLE_CALENDAR_DRIVER" value="fake"/>
+        <env name="GOOGLE_CLIENT_ID" value=""/>
+        <env name="GOOGLE_CLIENT_SECRET" value=""/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
@@ -44,5 +47,12 @@
         <env name="STRIPE_SECRET" value=""/>
         <env name="STRIPE_WEBHOOK_SECRET" value="whsec_test_secret"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
+        <!-- 最後の砦: tests/Support/PreventsExternalRequests を通らない HTTPS 通信も、存在しないプロキシへ向けて外に出さない -->
+        <env name="HTTPS_PROXY" value="http://127.0.0.1:9" force="true"/>
+        <env name="https_proxy" value="http://127.0.0.1:9" force="true"/>
+        <env name="NO_PROXY" value="localhost,127.0.0.1" force="true"/>
+        <env name="no_proxy" value="localhost,127.0.0.1" force="true"/>
+        <server name="HTTPS_PROXY" value="http://127.0.0.1:9"/>
+        <server name="NO_PROXY" value="localhost,127.0.0.1"/>
     </php>
 </phpunit>
