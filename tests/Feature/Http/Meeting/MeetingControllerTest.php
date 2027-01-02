@@ -10,10 +10,17 @@ use App\Models\Certification;
 use App\Models\CoachAvailability;
 use App\Models\Enrollment;
 use App\Models\Meeting;
+use App\Models\MeetingQuotaTransaction;
 use App\Models\User;
+use App\Services\MeetingQuotaService;
+use App\UseCases\MeetingQuota\ConsumeQuotaAction;
+use App\UseCases\User\WithdrawAction;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Tests\TestCase;
 
 class MeetingControllerTest extends TestCase
@@ -315,5 +322,116 @@ class MeetingControllerTest extends TestCase
             'type' => MeetingQuotaTransactionType::Refunded->value,
             'amount' => 1,
         ]);
+    }
+
+    #[DataProvider('cancelingActorProvider')]
+    public function test_cancel_returns_remaining_quota_to_student(string $actorRole): void
+    {
+        // Arrange: 付与 3 回のうち 1 回を消費して予約済み(残数 2)
+        $student = User::factory()->student()->inProgress()->create(['max_meetings' => 3]);
+        $coach = User::factory()->coach()->inProgress()->create();
+        $meeting = $this->reserveWithConsumedQuota($student, $coach, now()->addDays(3)->startOfHour());
+        $quota = app(MeetingQuotaService::class);
+        $this->assertSame(2, $quota->remaining($student));
+
+        // Act
+        $response = $this->actingAs($actorRole === 'coach' ? $coach : $student)
+            ->post(route('meetings.cancel', $meeting));
+
+        // Assert: どちらがキャンセルしても、返却先は予約した受講生
+        $response->assertRedirect(route('meetings.show', $meeting));
+        $response->assertSessionHas('success', '面談をキャンセルしました。面談回数を返却しました。');
+        $this->assertSame(3, $quota->remaining($student));
+        $this->assertSame([$student->id], $this->refundsFor($meeting)->pluck('user_id')->all());
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function cancelingActorProvider(): array
+    {
+        return [
+            '受講生がキャンセル' => ['student'],
+            'コーチがキャンセル' => ['coach'],
+        ];
+    }
+
+    public function test_cancel_twice_refunds_only_once(): void
+    {
+        $student = User::factory()->student()->inProgress()->create(['max_meetings' => 3]);
+        $coach = User::factory()->coach()->inProgress()->create();
+        $meeting = $this->reserveWithConsumedQuota($student, $coach, now()->addDays(3)->startOfHour());
+
+        $this->actingAs($student)->post(route('meetings.cancel', $meeting))->assertRedirect();
+        $this->actingAs($student)->post(route('meetings.cancel', $meeting))->assertForbidden();
+
+        $this->assertCount(1, $this->refundsFor($meeting));
+        $this->assertSame(3, app(MeetingQuotaService::class)->remaining($student));
+    }
+
+    public function test_cancel_after_start_does_not_refund(): void
+    {
+        $student = User::factory()->student()->inProgress()->create(['max_meetings' => 3]);
+        $coach = User::factory()->coach()->inProgress()->create();
+        $meeting = $this->reserveWithConsumedQuota($student, $coach, now()->subMinutes(10));
+
+        $response = $this->actingAs($student)
+            ->from(route('meetings.show', $meeting))
+            ->post(route('meetings.cancel', $meeting));
+
+        $response->assertRedirect(route('meetings.show', $meeting));
+        $response->assertSessionHas('error');
+        $this->assertSame(MeetingStatus::Reserved, $meeting->fresh()->status);
+        $this->assertCount(0, $this->refundsFor($meeting));
+        $this->assertSame(2, app(MeetingQuotaService::class)->remaining($student));
+    }
+
+    public function test_cancel_is_rolled_back_when_refund_fails(): void
+    {
+        $student = User::factory()->student()->inProgress()->create(['max_meetings' => 3]);
+        $coach = User::factory()->coach()->inProgress()->create();
+        $meeting = $this->reserveWithConsumedQuota($student, $coach, now()->addDays(3)->startOfHour());
+        MeetingQuotaTransaction::creating(fn () => throw new RuntimeException('返却の記録に失敗'));
+
+        $this->actingAs($student)->post(route('meetings.cancel', $meeting))->assertServerError();
+
+        // 返却できなければキャンセルも成立させない(キャンセルだけ成立して残数が戻らない状態を作らない)
+        $this->assertSame(MeetingStatus::Reserved, $meeting->fresh()->status);
+        $this->assertCount(0, $this->refundsFor($meeting));
+    }
+
+    public function test_coach_can_cancel_meeting_of_withdrawn_student(): void
+    {
+        $student = User::factory()->student()->inProgress()->create(['max_meetings' => 3]);
+        $coach = User::factory()->coach()->inProgress()->create();
+        $meeting = $this->reserveWithConsumedQuota($student, $coach, now()->addDays(3)->startOfHour());
+        app(WithdrawAction::class)($student);
+
+        $this->actingAs($coach)->post(route('meetings.cancel', $meeting))->assertRedirect();
+
+        $this->assertSame(MeetingStatus::Canceled, $meeting->fresh()->status);
+        $this->assertSame([$student->id], $this->refundsFor($meeting)->pluck('user_id')->all());
+    }
+
+    private function reserveWithConsumedQuota(User $student, User $coach, Carbon $scheduledAt): Meeting
+    {
+        $meeting = Meeting::factory()->reserved()->forCoach($coach)->forStudent($student)->create([
+            'scheduled_at' => $scheduledAt,
+        ]);
+        $transaction = app(ConsumeQuotaAction::class)($student, $meeting->id);
+        $meeting->update(['meeting_quota_transaction_id' => $transaction->id]);
+
+        return $meeting;
+    }
+
+    /**
+     * @return Collection<int, MeetingQuotaTransaction>
+     */
+    private function refundsFor(Meeting $meeting): Collection
+    {
+        return MeetingQuotaTransaction::query()
+            ->where('related_meeting_id', $meeting->id)
+            ->where('type', MeetingQuotaTransactionType::Refunded->value)
+            ->get();
     }
 }
