@@ -16,6 +16,7 @@ use App\UseCases\Chapter\ShowAction;
 use App\UseCases\Chapter\StoreAction;
 use App\UseCases\Chapter\UnpublishAction;
 use App\UseCases\Chapter\UpdateAction;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\View\View;
 
@@ -86,9 +87,14 @@ class ChapterController extends Controller
             ->with('success', 'Chapterを下書きに戻しました。');
     }
 
-    public function reorder(Part $part, ReorderRequest $request, ReorderAction $action): RedirectResponse
+    public function reorder(Part $part, ReorderRequest $request, ReorderAction $action): JsonResponse|RedirectResponse
     {
         $action($part, $request->validated()['ids']);
+
+        // 画面のドラッグ操作(reorder.js)は JSON で受け取る。リダイレクトを返すと、fetch が PATCH のまま遷移先を呼んで失敗する
+        if ($request->expectsJson()) {
+            return response()->json(['message' => '並び順を更新しました。']);
+        }
 
         return redirect()
             ->route('admin.parts.show', $part)

@@ -9,7 +9,7 @@ use App\Models\Part;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
- * 指定資格配下の Part 一覧を、配下 Chapter の Section 件数付きで Eager Load して返すユースケース。
+ * 指定資格配下の Part 一覧を並び順(order)で、配下 Chapter の Section 件数付きで Eager Load して返すユースケース。
  */
 final class IndexAction
 {
@@ -20,6 +20,7 @@ final class IndexAction
     {
         return $certification->parts()
             ->with(['chapters' => fn ($q) => $q->ordered()->withCount('sections')])
+            ->ordered()
             ->get();
     }
 }

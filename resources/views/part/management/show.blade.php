@@ -94,13 +94,14 @@
             </x-card>
         </div>
     @else
-        <div class="mt-4 space-y-3" id="chapters-list" data-reorder-endpoint="{{ route('admin.parts.chapters.reorder', $part) }}">
+        <p class="mt-4 text-xs text-ink-500" data-reorder-status role="status">カードをドラッグすると、並び順を変更できます。</p>
+        <div class="mt-2 space-y-3" id="chapters-list" data-reorder-endpoint="{{ route('admin.parts.chapters.reorder', $part) }}">
             @foreach ($part->chapters as $chapter)
                 <x-card padding="md" data-reorder-id="{{ $chapter->id }}">
                     <div class="flex items-center justify-between gap-4">
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-3 flex-wrap">
-                                <span class="text-xs font-mono text-ink-500 tabular-nums">#{{ $chapter->order }}</span>
+                                <span class="text-xs font-mono text-ink-500 tabular-nums" data-reorder-number>#{{ $chapter->order }}</span>
                                 <a href="{{ route('admin.chapters.show', $chapter) }}"
                                    class="text-base font-semibold text-ink-900 hover:text-primary-700 transition-colors">
                                     {{ $chapter->title }}
@@ -177,3 +178,7 @@
         />
     @endif
 @endsection
+
+@push('scripts')
+    @vite('resources/js/content-management/reorder.js')
+@endpush
