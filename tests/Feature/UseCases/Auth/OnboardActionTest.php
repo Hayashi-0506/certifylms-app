@@ -12,10 +12,13 @@ use App\Exceptions\Auth\InvalidInvitationTokenException;
 use App\Models\Invitation;
 use App\Models\Plan;
 use App\Models\User;
+use App\Services\UserStatusChangeService;
+use App\UseCases\Auth\ExpireInvitationsAction;
 use App\UseCases\Auth\OnboardAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use RuntimeException;
 use Tests\TestCase;
 
 /**
@@ -92,6 +95,44 @@ class OnboardActionTest extends TestCase
         $invitation->refresh();
         $this->assertSame(InvitationStatus::Accepted, $invitation->status);
         $this->assertNotNull($invitation->accepted_at);
+    }
+
+    public function test_keeps_invitation_pending_when_onboarding_fails(): void
+    {
+        [$invitation] = $this->setupInvitedUser();
+        $this->mock(UserStatusChangeService::class)
+            ->shouldReceive('record')
+            ->andThrow(new RuntimeException('ログ記録の失敗'));
+
+        try {
+            app(OnboardAction::class)($invitation, [
+                'name' => '受講太郎',
+                'password' => 'secret-pass',
+            ]);
+            $this->fail('例外が発生するはず');
+        } catch (RuntimeException $e) {
+            $this->assertSame('ログ記録の失敗', $e->getMessage());
+        }
+
+        $invitation->refresh();
+        $this->assertSame(InvitationStatus::Pending, $invitation->status);
+        $this->assertNull($invitation->accepted_at);
+    }
+
+    public function test_onboarded_user_is_not_withdrawn_by_invitation_expiry(): void
+    {
+        [$invitation, $user] = $this->setupInvitedUser();
+
+        app(OnboardAction::class)($invitation, [
+            'name' => '受講太郎',
+            'password' => 'secret-pass',
+        ]);
+
+        $this->travelTo($invitation->expires_at->copy()->addDay());
+        app(ExpireInvitationsAction::class)();
+
+        $this->assertNotSoftDeleted($user);
+        $this->assertSame(InvitationStatus::Accepted, $invitation->fresh()->status);
     }
 
     public function test_sets_plan_started_at_and_expires_at_from_plan_duration(): void
