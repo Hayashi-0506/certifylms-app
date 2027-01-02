@@ -10,6 +10,7 @@ use App\Models\CertificationCoachAssignment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class IndexTest extends TestCase
@@ -72,19 +73,58 @@ class IndexTest extends TestCase
         $response->assertDontSee('PMP Certification');
     }
 
-    public function test_status_filter_returns_only_matching_status(): void
+    /**
+     * @param list<string> $expectedNames
+     */
+    #[DataProvider('statusFilters')]
+    public function test_status_filter_returns_only_matching_status(string $status, array $expectedNames): void
     {
         $admin = User::factory()->admin()->create();
         Certification::factory()->draft()->create(['name' => 'Draft One']);
         Certification::factory()->published()->create(['name' => 'Published One']);
         Certification::factory()->archived()->create(['name' => 'Archived One']);
 
-        $response = $this->actingAs($admin)->get(route('admin.certifications.index', ['status' => 'published']));
+        $response = $this->actingAs($admin)->get(route('admin.certifications.index', ['status' => $status]));
 
         $response->assertOk();
-        $response->assertSee('Published One');
-        $response->assertDontSee('Draft One');
-        $response->assertDontSee('Archived One');
+        $this->assertSame($expectedNames, $response->viewData('certifications')->pluck('name')->all());
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: list<string>}>
+     */
+    public static function statusFilters(): array
+    {
+        return [
+            '公開中' => ['published', ['Published One']],
+            '下書き' => ['draft', ['Draft One']],
+            'アーカイブ' => ['archived', ['Archived One']],
+            '全ステータス' => ['', ['Published One', 'Draft One', 'Archived One']],
+        ];
+    }
+
+    public function test_status_filter_for_coach_is_limited_to_assigned_certifications(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $coach = User::factory()->coach()->create();
+        $assignedPublished = Certification::factory()->published()->create(['name' => 'Assigned Published']);
+        $assignedDraft = Certification::factory()->draft()->create(['name' => 'Assigned Draft']);
+        Certification::factory()->published()->create(['name' => 'Unassigned Published']);
+
+        foreach ([$assignedPublished, $assignedDraft] as $certification) {
+            CertificationCoachAssignment::create([
+                'id' => (string) Str::ulid(),
+                'certification_id' => $certification->id,
+                'user_id' => $coach->id,
+                'assigned_by_user_id' => $admin->id,
+                'assigned_at' => now(),
+            ]);
+        }
+
+        $response = $this->actingAs($coach)->get(route('admin.certifications.index', ['status' => 'published']));
+
+        $response->assertOk();
+        $this->assertSame(['Assigned Published'], $response->viewData('certifications')->pluck('name')->all());
     }
 
     public function test_category_filter(): void
