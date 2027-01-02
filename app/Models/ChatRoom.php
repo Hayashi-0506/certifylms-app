@@ -82,9 +82,13 @@ class ChatRoom extends Model
         });
     }
 
+    /**
+     * 最終メッセージの新しい順に並べる。メッセージのないルームは最後になる。
+     * 時刻がすべて同じルームは id 順で固定する(指定しないと、既読時刻の更新などで並びが入れ替わる)。
+     */
     public function scopeOrderByLastMessage(Builder $query): Builder
     {
-        return $query->orderByDesc('last_message_at')->orderByDesc('created_at');
+        return $query->orderByDesc('last_message_at')->orderByDesc('created_at')->orderBy('id');
     }
 
     /**

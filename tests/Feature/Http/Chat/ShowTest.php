@@ -141,4 +141,34 @@ class ShowTest extends TestCase
         $this->assertNull($studentMember->fresh()->last_read_at);
         $this->assertNull($coachMember->fresh()->last_read_at);
     }
+
+    public function test_opening_a_room_does_not_change_the_order_of_rooms_pane(): void
+    {
+        // 最終メッセージの時刻も作成時刻も同じルームを 3 つ並べる(開発用の初期データと同じ状態)
+        $student = User::factory()->student()->inProgress()->create();
+        $at = now()->subHours(2)->startOfSecond();
+
+        $rooms = collect(range(1, 3))->map(function () use ($student, $at): ChatRoom {
+            $room = ChatRoom::factory()
+                ->for(Enrollment::factory()->for($student))
+                ->create(['last_message_at' => $at, 'created_at' => $at]);
+            ChatMember::factory()->create([
+                'chat_room_id' => $room->id,
+                'user_id' => $student->id,
+                'last_read_at' => null,
+            ]);
+
+            return $room;
+        })->sortBy('id')->values();
+        $expected = $rooms->pluck('id')->all();
+
+        // どのルームを開いても、左の一覧の並びは変わらない
+        foreach ([1, 2, 0, 1] as $index) {
+            $this->travel(1)->minutes();
+
+            $response = $this->actingAs($student)->get(route('chat.show', $rooms[$index]))->assertOk();
+
+            $this->assertSame($expected, $response->viewData('navRooms')->pluck('id')->all());
+        }
+    }
 }

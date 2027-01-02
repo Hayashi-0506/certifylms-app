@@ -15,7 +15,7 @@ use Tests\TestCase;
 
 /**
  * ChatRoom モデルのリレーション・Scope・Cast を検証する Unit テスト。
- * 主要 4 リレーション (enrollment / members / messages / latestMessage) + 1 scope (forUser) + 1 cast (last_message_at datetime) を網羅する。
+ * 主要 4 リレーション (enrollment / members / messages / latestMessage) + 2 scope (forUser / orderByLastMessage) + 1 cast (last_message_at datetime) を網羅する。
  */
 class ChatRoomTest extends TestCase
 {
@@ -76,6 +76,20 @@ class ChatRoomTest extends TestCase
         // Assert
         $this->assertCount(1, $results, 'user がメンバーとして所属する room のみが取得されるはず');
         $this->assertTrue($results->first()->is($myRoom));
+    }
+
+    public function test_scope_order_by_last_message_sorts_by_newest_message_first(): void
+    {
+        // Arrange
+        $old = ChatRoom::factory()->create(['last_message_at' => now()->subDay()]);
+        $none = ChatRoom::factory()->create(['last_message_at' => null]);
+        $new = ChatRoom::factory()->create(['last_message_at' => now()->subHour()]);
+
+        // Act
+        $ids = ChatRoom::query()->orderByLastMessage()->pluck('id')->all();
+
+        // Assert
+        $this->assertSame([$new->id, $old->id, $none->id], $ids, '新しい順に並び、メッセージのない room は最後になるはず');
     }
 
     public function test_last_message_at_cast_returns_carbon(): void
