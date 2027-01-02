@@ -6,13 +6,16 @@ namespace Tests\Unit\Services\Stripe;
 
 use App\Services\Stripe\StripeApiGateway;
 use App\Services\Stripe\StripeException;
+use PHPUnit\Framework\Attributes\Group;
 use Stripe\ApiRequestor;
+use Stripe\Exception\ApiConnectionException;
 use Stripe\HttpClient\ClientInterface;
 use Tests\TestCase;
 
 /**
  * Stripe API(Checkout Session の作成)とのやり取りを、stripe-php の HTTP クライアントを差し替えて検証する。
  */
+#[Group('external-api')]
 class StripeApiGatewayTest extends TestCase
 {
     /** @var list<array{method: string, url: string, headers: array<int, string>, params: array<string, mixed>}> */
@@ -20,6 +23,8 @@ class StripeApiGatewayTest extends TestCase
 
     /** @var array{0: string, 1: int} */
     private array $nextResponse;
+
+    private ?ApiConnectionException $connectionFailure = null;
 
     protected function setUp(): void
     {
@@ -37,12 +42,6 @@ class StripeApiGatewayTest extends TestCase
         });
     }
 
-    protected function tearDown(): void
-    {
-        ApiRequestor::setHttpClient(null);
-        parent::tearDown();
-    }
-
     /**
      * @param array<int, string> $headers
      * @param array<string, mixed> $params
@@ -52,6 +51,9 @@ class StripeApiGatewayTest extends TestCase
     public function record(string $method, string $url, array $headers, array $params): array
     {
         $this->requests[] = compact('method', 'url', 'headers', 'params');
+        if ($this->connectionFailure !== null) {
+            throw $this->connectionFailure;
+        }
 
         return [$this->nextResponse[0], $this->nextResponse[1], ['request-id' => 'req_test']];
     }
@@ -127,6 +129,16 @@ class StripeApiGatewayTest extends TestCase
         $this->expectExceptionMessage('Invalid API Key provided');
 
         (new StripeApiGateway('sk_test_bad'))->createCheckoutSession('01JPAYMENT', '1 回パック', 3000, 'student@example.com', 'http://localhost/s', 'http://localhost/c', 1800000000);
+    }
+
+    public function test_connection_failure_is_wrapped(): void
+    {
+        $this->connectionFailure = new ApiConnectionException('Could not connect to Stripe');
+
+        $this->expectException(StripeException::class);
+        $this->expectExceptionMessage('Could not connect to Stripe');
+
+        (new StripeApiGateway('sk_test_123'))->createCheckoutSession('01JPAYMENT', '1 回パック', 3000, 'student@example.com', 'http://localhost/s', 'http://localhost/c', 1800000000);
     }
 
     public function test_missing_secret_key_fails_without_calling_stripe(): void

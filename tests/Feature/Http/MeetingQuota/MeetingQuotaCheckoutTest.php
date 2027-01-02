@@ -12,6 +12,7 @@ use App\Models\Payment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\Support\StripeTestHelpers;
 use Tests\TestCase;
 
@@ -24,6 +25,7 @@ use Tests\TestCase;
  * - 決済画面へ進むと決済待ちの購入記録(金額・回数の控えつき)ができ、残数はまだ増えない
  * - 完了画面は表示だけで、残数は変えない(加算は通知の受信時だけ)
  */
+#[Group('external-api')]
 class MeetingQuotaCheckoutTest extends TestCase
 {
     use RefreshDatabase, StripeTestHelpers;

@@ -10,6 +10,7 @@ use App\Models\AiChatMessage;
 use App\Services\AiChat\FakeAiChatClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\Support\AiChatTestHelpers;
 use Tests\TestCase;
 
@@ -17,6 +18,7 @@ use Tests\TestCase;
  * AI 相談のメッセージ送受信(同期応答 / 失敗時に質問を残す / 1 日の上限 / API キー未設定 /
  * 直近の会話の引き継ぎ / 文脈の自動付与 / タイトル自動生成 / 運用観測メタデータ)を検証する。
  */
+#[Group('external-api')]
 class AiChatMessageTest extends TestCase
 {
     use AiChatTestHelpers, RefreshDatabase;

@@ -18,11 +18,13 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
 /**
  * 面談予約(空き枠・予約・キャンセル)と Google カレンダー連携の結合。
  */
+#[Group('external-api')]
 class GoogleCalendarMeetingTest extends TestCase
 {
     use RefreshDatabase;

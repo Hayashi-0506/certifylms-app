@@ -10,12 +10,14 @@ use App\Models\AiChatConversation;
 use App\Models\AiChatMessage;
 use App\Models\Enrollment;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\Support\AiChatTestHelpers;
 use Tests\TestCase;
 
 /**
  * AI 相談の会話の管理(一覧 / 作成 / 詳細 / タイトル編集 / 削除)とコンテキストの決まり方を検証する。
  */
+#[Group('external-api')]
 class AiChatConversationTest extends TestCase
 {
     use AiChatTestHelpers, RefreshDatabase;
