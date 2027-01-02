@@ -161,6 +161,60 @@ class BrowseControllerTest extends TestCase
         $this->actingAs($student)->get(route('learning.sections.show', $section))->assertForbidden();
     }
 
+    /**
+     * 受講中・合格の資格なら 3 画面とも開け、学習中止・受講登録の取り消し後は 3 画面とも 403 になる。
+     * 別の資格を受講中でも、閲覧できるのは受講登録した資格の教材だけであることも確認する。
+     */
+    #[DataProvider('enrollmentAccessProvider')]
+    public function test_content_is_visible_only_for_learning_or_passed_enrollment(
+        EnrollmentStatus $status,
+        bool $enrollmentDeleted,
+        int $expectedStatus,
+    ): void {
+        [$student, $certification, $section] = $this->buildSectionFor($status);
+        Enrollment::factory()->for($student)->learning()->create();
+
+        if ($enrollmentDeleted) {
+            $student->enrollments()->where('certification_id', $certification->id)->firstOrFail()->delete();
+        }
+
+        foreach ($this->contentUrls($section) as $url) {
+            $this->actingAs($student)->get($url)->assertStatus($expectedStatus);
+        }
+    }
+
+    /**
+     * @return array<string, array{0: EnrollmentStatus, 1: bool, 2: int}>
+     */
+    public static function enrollmentAccessProvider(): array
+    {
+        return [
+            '受講中' => [EnrollmentStatus::Learning, false, 200],
+            '合格' => [EnrollmentStatus::Passed, false, 200],
+            '学習中止' => [EnrollmentStatus::Failed, false, 403],
+            '受講登録の取り消し後' => [EnrollmentStatus::Learning, true, 403],
+        ];
+    }
+
+    /**
+     * 資格 X だけを受講中の受講生が、ほかの受講生が受講中の資格 Y の教材を直リンクで開くケース。
+     */
+    public function test_content_of_certification_enrolled_only_by_others_is_forbidden(): void
+    {
+        [$studentA, , $sectionX] = $this->buildSectionFor(EnrollmentStatus::Learning);
+        [, , $sectionY] = $this->buildSectionFor(EnrollmentStatus::Learning);
+
+        foreach ($this->contentUrls($sectionY) as $url) {
+            $this->actingAs($studentA)->get($url)->assertForbidden();
+        }
+
+        foreach ($this->contentUrls($sectionX) as $url) {
+            $this->actingAs($studentA)->get($url)->assertOk();
+        }
+
+        $this->assertDatabaseMissing('learning_sessions', ['section_id' => $sectionY->id]);
+    }
+
     public function test_show_part_404_when_certification_archived(): void
     {
         [$student, $part] = $this->buildArchivedCertificationPart();
@@ -203,11 +257,7 @@ class BrowseControllerTest extends TestCase
         CertificationStatus $certificationStatus,
     ): void {
         [$student, $certification, $section] = $this->buildSectionFor($enrollmentStatus);
-        $urls = [
-            route('learning.parts.show', $section->chapter->part),
-            route('learning.chapters.show', $section->chapter),
-            route('learning.sections.show', $section),
-        ];
+        $urls = $this->contentUrls($section);
 
         foreach ($urls as $url) {
             $this->actingAs($student)->get($url)->assertOk();
@@ -229,6 +279,20 @@ class BrowseControllerTest extends TestCase
             '受講中・アーカイブ' => [EnrollmentStatus::Learning, CertificationStatus::Archived],
             '合格・アーカイブ' => [EnrollmentStatus::Passed, CertificationStatus::Archived],
             '受講中・下書きに戻した' => [EnrollmentStatus::Learning, CertificationStatus::Draft],
+        ];
+    }
+
+    /**
+     * 教材詳細 3 画面 (Part / Chapter / Section) の URL。
+     *
+     * @return array<int, string>
+     */
+    private function contentUrls(Section $section): array
+    {
+        return [
+            route('learning.parts.show', $section->chapter->part),
+            route('learning.chapters.show', $section->chapter),
+            route('learning.sections.show', $section),
         ];
     }
 
