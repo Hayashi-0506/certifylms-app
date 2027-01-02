@@ -17,6 +17,8 @@ use Illuminate\Console\Command;
  *
  * 招待期限切れ Schedule Command（invitations:expire、00:30）とロック競合しないよう
  * 開始時刻をずらし、withoutOverlapping(5) で多重起動も防ぐ。
+ *
+ * 処理中に抽出条件の status を更新するため、取りこぼさないよう主キー基準(chunkById)で分割取得する。
  */
 class GraduateExpiredUsersCommand extends Command
 {
@@ -33,8 +35,7 @@ class GraduateExpiredUsersCommand extends Command
             ->where('status', UserStatus::InProgress->value)
             ->whereNotNull('plan_expires_at')
             ->where('plan_expires_at', '<', now())
-            ->orderBy('id')
-            ->chunk(100, function ($users) use ($action, &$count): void {
+            ->chunkById(100, function ($users) use ($action, &$count): void {
                 foreach ($users as $user) {
                     $action($user);
                     $count++;

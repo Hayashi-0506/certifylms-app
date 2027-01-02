@@ -36,7 +36,9 @@ class ScheduleCommandChunkTest extends TestCase
             'plan_expires_at' => now()->subDay(),
         ]);
 
-        $this->artisan('users:graduate-expired')->assertExitCode(0);
+        $this->artisan('users:graduate-expired')
+            ->assertExitCode(0)
+            ->expectsOutputToContain('Graduated '.self::COUNT.' expired users.');
 
         $this->assertSame(
             self::COUNT,
@@ -50,7 +52,9 @@ class ScheduleCommandChunkTest extends TestCase
             'exam_date' => now()->subDay()->toDateString(),
         ]);
 
-        $this->artisan('enrollments:fail-expired')->assertExitCode(0);
+        $this->artisan('enrollments:fail-expired')
+            ->assertExitCode(0)
+            ->expectsOutputToContain('Failed '.self::COUNT.' expired enrollments.');
 
         $this->assertSame(
             self::COUNT,
@@ -74,7 +78,9 @@ class ScheduleCommandChunkTest extends TestCase
                 ->create(['scheduled_at' => $base->copy()->subHours($i)]);
         }
 
-        $this->artisan('meetings:auto-complete')->assertExitCode(0);
+        $this->artisan('meetings:auto-complete')
+            ->assertExitCode(0)
+            ->expectsOutputToContain('自動完了した面談を '.self::COUNT.' 件処理しました。');
 
         $this->assertSame(
             self::COUNT,
