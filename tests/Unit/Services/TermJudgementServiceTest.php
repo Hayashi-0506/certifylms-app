@@ -90,6 +90,16 @@ class TermJudgementServiceTest extends TestCase
         $this->assertSame(TermType::MockPractice, $term);
     }
 
+    public function test_ignores_sessions_of_other_enrollments(): void
+    {
+        $enrollment = Enrollment::factory()->mockPractice()->create();
+        $exam = MockExam::factory()->for($enrollment->certification)->create();
+        MockExamSession::factory()->for($enrollment)->for($exam)->create(['status' => 'canceled']);
+        MockExamSession::factory()->create(['status' => 'graded']);
+
+        $this->assertSame(TermType::BasicLearning, $this->service->recalculate($enrollment));
+    }
+
     public function test_does_not_update_when_current_term_already_matches(): void
     {
         $enrollment = Enrollment::factory()->create(['current_term' => TermType::BasicLearning->value]);

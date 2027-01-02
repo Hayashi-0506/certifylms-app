@@ -14,6 +14,7 @@ use App\Models\MockExamQuestion;
 use App\Models\MockExamSession;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class LifecycleTest extends TestCase
@@ -217,6 +218,68 @@ class LifecycleTest extends TestCase
         $this->assertNotNull($session->canceled_at);
         // TermJudgementService が basic_learning に戻る(他に進行中 mock がない場合)
         $this->assertSame(TermType::BasicLearning, $enrollment->refresh()->current_term);
+    }
+
+    public function test_create_and_cancel_keeps_basic_learning_term(): void
+    {
+        $student = User::factory()->student()->create();
+        $cert = Certification::factory()->published()->create();
+        $enrollment = Enrollment::factory()->for($student)->for($cert)->learning()->create();
+        $mockExam = MockExam::factory()->forCertification($cert)->published()->create();
+        MockExamQuestion::factory()->forMockExam($mockExam)->withOptions()->create();
+
+        $this->actingAs($student)
+            ->post(route('mock-exam.sessions.store', ['enrollment' => $enrollment, 'mockExam' => $mockExam]))
+            ->assertRedirect();
+        $this->assertSame(TermType::BasicLearning, $enrollment->refresh()->current_term);
+
+        $session = MockExamSession::firstOrFail();
+        $this->delete(route('mock-exam-sessions.destroy', $session))
+            ->assertRedirect(route('mock-exam-sessions.index'));
+
+        $this->assertSame(MockExamSessionStatus::Canceled, $session->refresh()->status);
+        $this->assertSame(TermType::BasicLearning, $enrollment->refresh()->current_term);
+
+        // 受講登録詳細にも基礎タームで表示される
+        $this->withoutVite();
+        $this->get(route('enrollments.show', $enrollment))
+            ->assertOk()
+            ->assertSeeText('現在ターム: 基礎ターム');
+    }
+
+    #[DataProvider('takenSessionStatusProvider')]
+    public function test_destroy_keeps_mock_practice_when_another_taken_session_exists(MockExamSessionStatus $status): void
+    {
+        $student = User::factory()->student()->create();
+        $enrollment = Enrollment::factory()->for($student)->learning()->mockPractice()->create();
+        MockExamSession::factory()
+            ->forUser($student)
+            ->forEnrollment($enrollment)
+            ->create(['status' => $status->value]);
+        $session = MockExamSession::factory()
+            ->forUser($student)
+            ->forEnrollment($enrollment)
+            ->notStarted()
+            ->create();
+
+        $this->actingAs($student)
+            ->delete(route('mock-exam-sessions.destroy', $session))
+            ->assertRedirect(route('mock-exam-sessions.index'));
+
+        $this->assertSame(MockExamSessionStatus::Canceled, $session->refresh()->status);
+        $this->assertSame(TermType::MockPractice, $enrollment->refresh()->current_term);
+    }
+
+    /**
+     * @return array<string, array{MockExamSessionStatus}>
+     */
+    public static function takenSessionStatusProvider(): array
+    {
+        return [
+            '受験中' => [MockExamSessionStatus::InProgress],
+            '提出済' => [MockExamSessionStatus::Submitted],
+            '採点完了' => [MockExamSessionStatus::Graded],
+        ];
     }
 
     public function test_destroy_rejects_in_progress_session(): void
