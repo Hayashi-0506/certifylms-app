@@ -190,6 +190,10 @@ class MeetingController extends Controller
             $quotaService,
             $consumeAction,
         ) {
+            // 同じ受講生の連打・二重送信を直列化する。後から届いた予約は、先の予約の確定後に残数と空き枠を判定する
+            // (ロックしないと、面談の INSERT と面談回数の消費がデッドロックし 500 になる)
+            User::query()->whereKey($student->id)->lockForUpdate()->first();
+
             if ($quotaService->remaining($student) < 1) {
                 throw new InsufficientMeetingQuotaException;
             }
@@ -334,7 +338,7 @@ class MeetingController extends Controller
 
     /**
      * 担当コーチ集合のうち、(1) 当該時刻に有効な availability 枠があり、
-     * (2) 当該時刻に reserved / completed の Meeting を持たず、(3) Google カレンダー連携済みなら当該時刻に予定がないコーチ集合を返す。
+     * (2) 当該時刻に Meeting を持たず(UNIQUE(coach_id, scheduled_at) は状態を問わないため canceled も含む)、(3) Google カレンダー連携済みなら当該時刻に予定がないコーチ集合を返す。
      *
      * @return Collection<int, User>
      */
@@ -353,8 +357,7 @@ class MeetingController extends Controller
                     ->where('end_time', '>', $time);
             })
             ->whereDoesntHave('meetingsAsCoach', function ($q) use ($scheduledAt) {
-                $q->where('scheduled_at', $scheduledAt)
-                    ->whereIn('status', [MeetingStatus::Reserved->value, MeetingStatus::Completed->value]);
+                $q->where('scheduled_at', $scheduledAt);
             })
             ->with('googleCredential')
             ->get()

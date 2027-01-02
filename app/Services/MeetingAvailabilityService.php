@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Enums\MeetingStatus;
 use App\Exceptions\Mentoring\MeetingOutOfAvailabilityException;
 use App\Models\Certification;
 use App\Models\CoachAvailability;
@@ -18,7 +17,7 @@ use Illuminate\Support\Collection;
  * 担当コーチ集合の面談可能時間枠を 60 分単位で展開し、空きスロットを集計する Service。
  *
  * 受講生の予約画面が「該当資格の担当コーチ全員の有効枠 Union」を 1 日単位で取得し、
- * 既存予約済時刻 と Google カレンダー連携済みコーチの予定がある時刻 を除外して各スロットの「予約可能なコーチ数」を返す。
+ * 面談がある時刻(キャンセル済みを含む) と Google カレンダー連携済みコーチの予定がある時刻 を除外して各スロットの「予約可能なコーチ数」を返す。
  * 受講生にコーチ個別は提示せず、予約確定時にコーチを自動割当する。
  * Google カレンダーの予定が取得できないとき(通信失敗等)は、そのコーチを未連携と同じ空き判定で扱う。
  */
@@ -53,13 +52,13 @@ final class MeetingAvailabilityService
             ->where('is_active', true)
             ->get();
 
+        // (coach_id, scheduled_at) UNIQUE は状態を問わず効くため、canceled の時刻も予約できない枠として扱う
         $existingMeetings = Meeting::query()
             ->whereIn('coach_id', $coachIds)
             ->whereBetween('scheduled_at', [$dayStart, $dayEnd])
-            ->whereIn('status', [MeetingStatus::Reserved->value, MeetingStatus::Completed->value])
             ->get(['coach_id', 'scheduled_at']);
 
-        // 予約済スロットを (coach_id => Set<H:i>) で索引化
+        // 面談があるスロットを (coach_id => Set<H:i>) で索引化
         $bookedByCoach = $existingMeetings
             ->groupBy('coach_id')
             ->map(fn ($rows) => $rows->map(fn (Meeting $m) => $m->scheduled_at->format('H:i'))->all());
