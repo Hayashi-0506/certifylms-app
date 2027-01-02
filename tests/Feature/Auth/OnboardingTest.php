@@ -209,6 +209,46 @@ class OnboardingTest extends TestCase
         ]);
     }
 
+    #[DataProvider('invitedRoles')]
+    public function test_onboarded_user_can_login_again_after_logout(UserRole $role): void
+    {
+        $invitation = $this->freshInvitation(role: $role);
+
+        $this->post($this->postUrl($invitation), [
+            'name' => '再ログイン太郎',
+            'password' => 'secret-pass',
+            'password_confirmation' => 'secret-pass',
+            'meeting_url' => 'https://meet.google.com/abc-defg-hij',
+        ])->assertRedirect(route('dashboard.index'));
+
+        $this->post('/logout');
+        $this->assertGuest();
+
+        $response = $this->post('/login', [
+            'email' => $invitation->email,
+            'password' => 'secret-pass',
+        ]);
+
+        $response->assertSessionHasNoErrors();
+        $response->assertRedirect(config('fortify.home'));
+        $this->assertAuthenticatedAs($invitation->user);
+        $this->get(route('dashboard.index'))->assertOk();
+    }
+
+    public function test_onboarded_student_can_access_plan_features(): void
+    {
+        $invitation = $this->freshInvitation();
+
+        $this->post($this->postUrl($invitation), [
+            'name' => '受講太郎',
+            'password' => 'secret-pass',
+            'password_confirmation' => 'secret-pass',
+        ])->assertRedirect(route('dashboard.index'));
+
+        // 資格カタログは active-learning middleware(受講中のみ通過)で保護されている
+        $this->get(route('certifications.index'))->assertOk();
+    }
+
     public function test_used_invitation_url_shows_invalid_view_after_onboarding(): void
     {
         $invitation = $this->freshInvitation();
