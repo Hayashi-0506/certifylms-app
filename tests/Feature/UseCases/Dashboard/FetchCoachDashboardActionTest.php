@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Services\ChatUnreadCountService;
 use App\UseCases\Dashboard\FetchCoachDashboardAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Mockery;
 use Tests\TestCase;
@@ -56,6 +57,57 @@ class FetchCoachDashboardActionTest extends TestCase
 
         $first = $vm->assignedEnrollments->first();
         $this->assertNotNull($first->last_activity_at);
+    }
+
+    public function test_last_activity_at_is_latest_session_of_each_enrollment(): void
+    {
+        $coach = User::factory()->coach()->inProgress()->create();
+        $cert = Certification::factory()->published()->create();
+        $this->attachCoach($cert, $coach);
+        $active = Enrollment::factory()->for($cert)->learning()->create();
+        $other = Enrollment::factory()->for($cert)->learning()->create();
+        $inactive = Enrollment::factory()->for($cert)->learning()->create();
+        $latest = now()->subDays(2)->startOfSecond();
+
+        foreach ([[$active, now()->subDays(5)], [$active, $latest], [$active, now()->subDays(9)], [$other, now()->subDays(20)]] as [$enrollment, $startedAt]) {
+            LearningSession::factory()
+                ->forEnrollment($enrollment)
+                ->forUser($enrollment->user)
+                ->closed()
+                ->create(['started_at' => $startedAt]);
+        }
+
+        $rows = app(FetchCoachDashboardAction::class)($coach)->assignedEnrollments->keyBy('id');
+
+        $this->assertSame($latest->toDateTimeString(), (string) $rows[$active->id]->last_activity_at);
+        $this->assertSame(now()->subDays(20)->toDateString(), substr((string) $rows[$other->id]->last_activity_at, 0, 10));
+        $this->assertNull($rows[$inactive->id]->last_activity_at);
+    }
+
+    public function test_student_list_renders_without_additional_queries(): void
+    {
+        $coach = User::factory()->coach()->inProgress()->create();
+        $cert = Certification::factory()->published()->create(['name' => '基本情報技術者試験']);
+        $this->attachCoach($cert, $coach);
+        $student = User::factory()->student()->inProgress()->create(['name' => '山田 花子']);
+        $enrollment = Enrollment::factory()->for($cert)->for($student)->learning()->create();
+        Enrollment::factory()->for($cert)->learning()->count(2)->create();
+        LearningSession::factory()
+            ->forEnrollment($enrollment)
+            ->forUser($student)
+            ->closed()
+            ->create(['started_at' => now()->subDays(3)]);
+        $vm = app(FetchCoachDashboardAction::class)($coach);
+
+        // 取得後の描画でクエリが 1 件も走らない = 各行の関連情報がすべて一括取得済
+        DB::enableQueryLog();
+        $html = view('dashboard._partials.coach.assigned-students-list', ['enrollments' => $vm->assignedEnrollments])->render();
+
+        $this->assertSame([], DB::getQueryLog());
+        $this->assertStringContainsString('山田 花子', $html);
+        $this->assertStringContainsString('基本情報技術者試験', $html);
+        $this->assertStringContainsString(now()->subDays(3)->diffForHumans(), $html);
+        $this->assertStringContainsString('記録なし', $html);
     }
 
     public function test_only_passed_and_learning_enrollments_are_displayed(): void
