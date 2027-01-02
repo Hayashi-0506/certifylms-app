@@ -9,11 +9,14 @@ use App\Enums\MeetingQuotaTransactionType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\Invitation;
+use App\Models\MeetingQuotaTransaction;
 use App\Models\Plan;
 use App\Models\User;
 use App\Services\InvitationTokenService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\URL;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -204,6 +207,71 @@ class OnboardingTest extends TestCase
             'id' => $invitation->id,
             'status' => InvitationStatus::Accepted->value,
         ]);
+    }
+
+    public function test_used_invitation_url_shows_invalid_view_after_onboarding(): void
+    {
+        $invitation = $this->freshInvitation();
+        $showUrl = $this->signedShowUrl($invitation);
+
+        $this->post($this->postUrl($invitation), [
+            'name' => '受講太郎',
+            'password' => 'secret-pass',
+            'password_confirmation' => 'secret-pass',
+        ])->assertRedirect(route('dashboard.index'));
+
+        $this->get($showUrl)->assertOk()->assertViewIs('auth.invitation-invalid');
+
+        auth()->logout();
+        $this->get($showUrl)->assertOk()->assertViewIs('auth.invitation-invalid');
+    }
+
+    #[DataProvider('invitedRoles')]
+    public function test_store_rejects_resubmission_with_used_invitation(UserRole $role): void
+    {
+        $invitation = $this->freshInvitation(role: $role);
+        $postUrl = $this->postUrl($invitation);
+
+        $this->post($postUrl, [
+            'name' => '最初の名前',
+            'password' => 'first-pass',
+            'password_confirmation' => 'first-pass',
+            'meeting_url' => 'https://meet.google.com/abc-defg-hij',
+        ])->assertRedirect(route('dashboard.index'));
+        $acceptedAt = $invitation->fresh()->accepted_at;
+        auth()->logout();
+
+        $this->travel(1)->hours();
+        $response = $this->post($postUrl, [
+            'name' => '上書きの名前',
+            'password' => 'second-pass',
+            'password_confirmation' => 'second-pass',
+            'meeting_url' => 'https://meet.google.com/zzz-zzzz-zzz',
+        ]);
+
+        $response->assertStatus(410);
+        $response->assertViewIs('auth.invitation-invalid');
+        $this->assertGuest();
+
+        $user = $invitation->user->fresh();
+        $this->assertSame('最初の名前', $user->name);
+        $this->assertTrue(Hash::check('first-pass', $user->password));
+        $this->assertTrue($acceptedAt->equalTo($invitation->fresh()->accepted_at));
+        $this->assertSame(
+            $role === UserRole::Student ? 1 : 0,
+            MeetingQuotaTransaction::where('user_id', $user->id)->count(),
+        );
+    }
+
+    /**
+     * @return array<string, array{UserRole}>
+     */
+    public static function invitedRoles(): array
+    {
+        return [
+            '受講生' => [UserRole::Student],
+            'コーチ' => [UserRole::Coach],
+        ];
     }
 
     public function test_store_does_not_create_new_user_row(): void
