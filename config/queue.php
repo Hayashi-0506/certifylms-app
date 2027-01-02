@@ -15,7 +15,7 @@ return [
     |
     */
 
-    'default' => env('QUEUE_CONNECTION', 'sync'),
+    'default' => env('QUEUE_CONNECTION', 'database'),
 
     /*
     |--------------------------------------------------------------------------
@@ -40,8 +40,10 @@ return [
             'driver' => 'database',
             'table' => 'jobs',
             'queue' => 'default',
+            // 処理中のまま 90 秒を過ぎたジョブは、別の worker が取り直す。ジョブの $timeout(60 秒)より長くすること
             'retry_after' => 90,
-            'after_commit' => false,
+            // トランザクションの中で積まれたジョブは、コミット後にキューへ入れる(ロールバック時は積まない)
+            'after_commit' => true,
         ],
 
         'beanstalkd' => [

@@ -20,12 +20,14 @@ use Illuminate\Support\Facades\DB;
  * 1. 面談行を lockForUpdate で取り直し、「予約済 かつ 時間帯が該当」を再確認する
  *    (候補を取得してから処理するまでにキャンセルされた面談には送らない)
  * 2. notifications テーブルを data->meeting_id と data->window で検索し、配信済みなら送らない
- * 3. 通知する。配信対象の絞り込み(受講中のみ)と送信失敗の握りつぶし(report)は NotificationDispatcher が担う
+ * 3. メールのジョブをキューに積み、アプリ内通知(= 配信済みの記録)を書き込む。配信対象の絞り込み(受講中のみ)は
+ *    NotificationDispatcher が担う
  *
- * 送信に失敗した受信者には notifications の行が残らないため、次回の起動で 2 を通り、その人にだけ再送される。
+ * メールの送信は worker が行い、失敗したらキューが再試行する。次回の起動は配信済みと判定するため、二重には積まない。
  *
- * 業務イベントの通知と違い、送信もトランザクションの中で行う。面談行のロックを「配信済みの確認 → 送信 → 記録」の間
- * 保持することで、コマンドが並行して起動しても(手動実行など withoutOverlapping が効かない場合も)二重に送らない。
+ * 業務イベントの通知と違い、3 もトランザクションの中で行う(beforeCommit)。メールのジョブと配信済みの記録が同時に確定し、
+ * 片方だけ残ることがない。面談行のロックを「配信済みの確認 → 記録」の間保持することで、コマンドが並行して
+ * 起動しても(手動実行など withoutOverlapping が効かない場合も)二重に送らない。
  *
  * @see SendMeetingRemindersCommand
  */
@@ -36,7 +38,7 @@ final class SendMeetingReminderAction
     /**
      * @param CarbonInterface $now 時間帯の判定に使う時刻(コマンドの起動時刻)
      *
-     * @return bool 当事者の 1 人以上に配信できたとき true。配信済み・対象外・全員の送信に失敗したときは false
+     * @return bool 当事者の 1 人以上に配信(キューへの登録)できたとき true。配信済み・対象外・全員の登録に失敗したときは false
      */
     public function __invoke(Meeting $meeting, MeetingReminderWindow $window, CarbonInterface $now): bool
     {
@@ -64,8 +66,11 @@ final class SendMeetingReminderAction
                 return 0;
             }
 
-            return $this->notifier->send($recipient, new MeetingReminderNotification($locked, $window, $recipient));
-        });
+            return $this->notifier->send(
+                $recipient,
+                (new MeetingReminderNotification($locked, $window, $recipient))->beforeCommit(),
+            );
+        }, 3);
     }
 
     private function alreadySent(User $recipient, Meeting $meeting, MeetingReminderWindow $window): bool

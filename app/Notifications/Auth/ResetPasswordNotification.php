@@ -4,11 +4,21 @@ declare(strict_types=1);
 
 namespace App\Notifications\Auth;
 
+use App\Support\RetriesDelivery;
 use Illuminate\Auth\Notifications\ResetPassword as BaseResetPassword;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 
-class ResetPasswordNotification extends BaseResetPassword
+/**
+ * パスワード再設定メール。キュー経由で送る。
+ * 再設定用トークンの平文がジョブに含まれるため、jobs / failed_jobs テーブルには暗号化して保存する(ShouldBeEncrypted)。
+ */
+class ResetPasswordNotification extends BaseResetPassword implements ShouldBeEncrypted, ShouldQueue
 {
+    use Queueable, RetriesDelivery;
+
     public function toMail($notifiable): MailMessage
     {
         $url = url(route('password.reset', [

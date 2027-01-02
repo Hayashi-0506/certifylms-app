@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace App\Notifications;
 
 use App\Enums\NotificationType;
+use App\Models\User;
+use App\Services\NotificationDispatcher;
+use App\Support\RetriesDelivery;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
@@ -18,11 +23,13 @@ use Illuminate\Notifications\Notification;
  *
  * メールのリンク先は通知一覧画面(mailPath)。
  *
- * メール配信はスコープ外のためキュー化せず同期送信する(ShouldQueue を実装しない)。
- * 送信は NotificationDispatcher 経由で行い、配信対象の絞り込みと送信失敗時の握りつぶし(report)はそちらが担う。
+ * 配信はキュー経由。受信者 × チャネルごとに 1 ジョブになり、失敗したチャネルだけが再試行される(RetriesDelivery)。
+ * 送信は NotificationDispatcher 経由で行い、配信対象の絞り込みはそちらが担う。
  */
-abstract class AppNotification extends Notification
+abstract class AppNotification extends Notification implements ShouldQueue
 {
+    use Queueable, RetriesDelivery;
+
     abstract public function type(): NotificationType;
 
     abstract public function title(): string;
@@ -40,6 +47,14 @@ abstract class AppNotification extends Notification
     public function via(object $notifiable): array
     {
         return ['database', 'mail'];
+    }
+
+    /**
+     * worker が送る直前に呼ばれる。キューで待っている間に退会・卒業した人には送らない。
+     */
+    public function shouldSend(object $notifiable, string $channel): bool
+    {
+        return ! $notifiable instanceof User || app(NotificationDispatcher::class)->isEligible($notifiable);
     }
 
     /**

@@ -34,7 +34,7 @@ class Kernel extends ConsoleKernel
         // 面談リマインダー(前日): 翌日に予定されている予約済み面談の当事者へ通知
         $schedule->command('notifications:send-meeting-reminders --window=eve')->dailyAt('18:00')->withoutOverlapping(5);
 
-        // 面談リマインダー(1 時間前): 55〜65 分後に始まる予約済み面談の当事者へ通知(5 分粒度を許容。配信失敗時は次回起動で再試行)
+        // 面談リマインダー(1 時間前): 55〜65 分後に始まる予約済み面談の当事者へ通知(5 分粒度を許容。メールの送信失敗はキューのリトライで再送)
         $schedule->command('notifications:send-meeting-reminders --window=one_hour_before')
             ->everyFiveMinutes()
             ->withoutOverlapping(5);
