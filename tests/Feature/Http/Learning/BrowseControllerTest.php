@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Http\Learning;
 
+use App\Enums\CertificationStatus;
 use App\Enums\ContentStatus;
 use App\Enums\EnrollmentStatus;
 use App\Models\Certification;
@@ -14,6 +15,7 @@ use App\Models\Part;
 use App\Models\Section;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -190,6 +192,44 @@ class BrowseControllerTest extends TestCase
         $this->actingAs($student)
             ->get(route('learning.sections.show', $section))
             ->assertNotFound();
+    }
+
+    /**
+     * 公開中は 3 画面とも開け、資格が公開中でなくなると 3 画面とも 404 になる。
+     */
+    #[DataProvider('unpublishedCertificationProvider')]
+    public function test_content_becomes_404_once_certification_leaves_published(
+        EnrollmentStatus $enrollmentStatus,
+        CertificationStatus $certificationStatus,
+    ): void {
+        [$student, $certification, $section] = $this->buildSectionFor($enrollmentStatus);
+        $urls = [
+            route('learning.parts.show', $section->chapter->part),
+            route('learning.chapters.show', $section->chapter),
+            route('learning.sections.show', $section),
+        ];
+
+        foreach ($urls as $url) {
+            $this->actingAs($student)->get($url)->assertOk();
+        }
+
+        $certification->update(['status' => $certificationStatus->value]);
+
+        foreach ($urls as $url) {
+            $this->actingAs($student)->get($url)->assertNotFound();
+        }
+    }
+
+    /**
+     * @return array<string, array{0: EnrollmentStatus, 1: CertificationStatus}>
+     */
+    public static function unpublishedCertificationProvider(): array
+    {
+        return [
+            '受講中・アーカイブ' => [EnrollmentStatus::Learning, CertificationStatus::Archived],
+            '合格・アーカイブ' => [EnrollmentStatus::Passed, CertificationStatus::Archived],
+            '受講中・下書きに戻した' => [EnrollmentStatus::Learning, CertificationStatus::Draft],
+        ];
     }
 
     /**
