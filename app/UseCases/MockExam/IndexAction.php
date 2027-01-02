@@ -15,6 +15,8 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
  * - admin: 全資格配下の MockExam
  * - coach: 担当資格(certification.coaches)配下の MockExam のみ
  * フィルタ: keyword(部分一致) / certification_id / is_published
+ *
+ * 各行に出す所属資格 / 作成者 / 更新者 / 問題数は一括取得し、模試の件数が増えてもクエリ数が増えないようにする。
  */
 final class IndexAction
 {
@@ -25,7 +27,9 @@ final class IndexAction
         ?bool $isPublished = null,
         int $perPage = 20,
     ): LengthAwarePaginator {
-        $query = MockExam::query();
+        $query = MockExam::query()
+            ->with(['certification', 'createdBy', 'updatedBy'])
+            ->withCount('mockExamQuestions');
 
         if ($auth->role === UserRole::Coach) {
             $query->whereHas(
