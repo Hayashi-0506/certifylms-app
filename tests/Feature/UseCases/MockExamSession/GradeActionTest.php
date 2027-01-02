@@ -11,6 +11,7 @@ use App\Models\MockExamQuestion;
 use App\Models\MockExamSession;
 use App\UseCases\MockExamSession\GradeAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class GradeActionTest extends TestCase
@@ -134,5 +135,67 @@ class GradeActionTest extends TestCase
         $this->assertSame(1, $session->total_correct);
         // 1/3 = 33.33% — 50% 未満で不合格
         $this->assertFalse($session->pass);
+    }
+
+    /**
+     * 得点率は百分率(0〜100、小数第 2 位まで) で保存され、合格点以上なら合格になる。
+     */
+    #[DataProvider('scoreProvider')]
+    public function test_score_percentage_is_stored_as_percent_and_compared_with_passing_score(
+        int $correctCount,
+        int $totalQuestions,
+        int $passingScore,
+        string $expectedScore,
+        bool $expectedPass,
+    ): void {
+        $mockExam = MockExam::factory()->published()->passingScore($passingScore)->create();
+        $questions = collect(range(1, $totalQuestions))->map(
+            fn (int $order) => MockExamQuestion::factory()->forMockExam($mockExam)->withOptions(4, 0)->create(['order' => $order])
+        );
+
+        $session = MockExamSession::factory()
+            ->forMockExam($mockExam)
+            ->inProgress()
+            ->create([
+                'generated_question_ids' => $questions->pluck('id')->all(),
+                'total_questions' => $totalQuestions,
+            ]);
+
+        foreach ($questions as $index => $question) {
+            $selected = $question->options->firstWhere('is_correct', $index < $correctCount);
+
+            MockExamAnswer::factory()->create([
+                'mock_exam_session_id' => $session->id,
+                'mock_exam_question_id' => $question->id,
+                'selected_option_id' => $selected->id,
+                'selected_option_body' => $selected->body,
+                'is_correct' => false,
+                'answered_at' => now(),
+            ]);
+        }
+
+        (app(GradeAction::class))($session);
+
+        $session->refresh();
+        $this->assertSame($correctCount, $session->total_correct);
+        $this->assertSame($expectedScore, $session->score_percentage);
+        $this->assertSame($expectedPass, $session->pass);
+    }
+
+    /**
+     * @return array<string, array{int, int, int, string, bool}>
+     */
+    public static function scoreProvider(): array
+    {
+        return [
+            '5 問中 5 問正解は 100.00 で合格' => [5, 5, 60, '100.00', true],
+            '5 問中 4 問正解は 80.00 で合格' => [4, 5, 60, '80.00', true],
+            '5 問中 3 問正解は合格点ちょうどの 60.00 で合格' => [3, 5, 60, '60.00', true],
+            '5 問中 2 問正解は 40.00 で不合格' => [2, 5, 60, '40.00', false],
+            '全問不正解は 0.00 で不合格' => [0, 5, 60, '0.00', false],
+            '合格点 100 でも全問正解なら合格' => [5, 5, 100, '100.00', true],
+            '割り切れない得点率は小数第 2 位まで保持し、合格点 66 なら合格' => [2, 3, 66, '66.67', true],
+            '割り切れない得点率 66.67 は、合格点 67 なら不合格' => [2, 3, 67, '66.67', false],
+        ];
     }
 }
