@@ -92,6 +92,30 @@ class ShowTest extends TestCase
         $response->assertSee('aria-label="未読 2 件"', false);
     }
 
+    public function test_unread_badges_are_hidden_when_only_own_messages_are_after_last_read(): void
+    {
+        $student = User::factory()->student()->inProgress()->create();
+
+        $enrollmentCurrent = Enrollment::factory()->for($student)->create();
+        $roomCurrent = ChatRoom::factory()->for($enrollmentCurrent)->create();
+        ChatMember::factory()->create(['chat_room_id' => $roomCurrent->id, 'user_id' => $student->id]);
+
+        $enrollmentOther = Enrollment::factory()->for($student)->create();
+        $roomOther = ChatRoom::factory()->for($enrollmentOther)->create();
+        ChatMember::factory()->create([
+            'chat_room_id' => $roomOther->id,
+            'user_id' => $student->id,
+            'last_read_at' => now()->subHour(),
+        ]);
+        ChatMessage::factory()->count(2)->create(['chat_room_id' => $roomOther->id, 'sender_user_id' => $student->id]);
+
+        $response = $this->actingAs($student)->get(route('chat.show', $roomCurrent));
+
+        $response->assertOk();
+        $response->assertViewHas('navRoomUnreadCounts', fn (array $counts): bool => $counts[$roomOther->id] === 0);
+        $response->assertDontSee('aria-label="未読', false);
+    }
+
     public function test_admin_can_view_via_admin_route_without_updating_last_read_at(): void
     {
         $student = User::factory()->student()->inProgress()->create();
