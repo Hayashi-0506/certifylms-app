@@ -363,21 +363,61 @@ class OnboardingTest extends TestCase
         ]);
     }
 
-    public function test_store_rejects_mismatched_password_confirmation(): void
+    #[DataProvider('unconfirmedPasswords')]
+    public function test_store_rejects_mismatched_password_confirmation(UserRole $role, array $confirmation): void
+    {
+        $invitation = $this->freshInvitation(role: $role);
+        $showUrl = $this->signedShowUrl($invitation);
+
+        $response = $this->from($showUrl)->post($this->postUrl($invitation), [
+            'name' => '受講太郎',
+            'password' => 'secret-pass',
+            'meeting_url' => 'https://meet.google.com/abc-defg-hij',
+            ...$confirmation,
+        ]);
+
+        $response->assertRedirect($showUrl);
+        $response->assertSessionHasErrors([
+            'password' => 'パスワード と確認用の入力が一致しません。',
+        ]);
+        $this->assertGuest();
+        $this->assertDatabaseHas('users', [
+            'id' => $invitation->user_id,
+            'status' => UserStatus::Invited->value,
+            'password' => $invitation->user->password,
+        ]);
+        $this->assertDatabaseHas('invitations', [
+            'id' => $invitation->id,
+            'status' => InvitationStatus::Pending->value,
+        ]);
+    }
+
+    /**
+     * @return array<string, array{UserRole, array<string, string>}>
+     */
+    public static function unconfirmedPasswords(): array
+    {
+        return [
+            '受講生: 不一致' => [UserRole::Student, ['password_confirmation' => 'different-pass']],
+            'コーチ: 不一致' => [UserRole::Coach, ['password_confirmation' => 'different-pass']],
+            '大文字と小文字の違い' => [UserRole::Student, ['password_confirmation' => 'Secret-pass']],
+            '確認用が空' => [UserRole::Student, ['password_confirmation' => '']],
+            '確認用が未送信' => [UserRole::Student, []],
+        ];
+    }
+
+    public function test_store_returns_422_for_json_request_with_mismatched_confirmation(): void
     {
         $invitation = $this->freshInvitation();
 
-        $response = $this->from($this->signedShowUrl($invitation))->post($this->postUrl($invitation), [
+        $response = $this->postJson($this->postUrl($invitation), [
             'name' => '受講太郎',
             'password' => 'secret-pass',
             'password_confirmation' => 'different-pass',
         ]);
 
-        $response->assertSessionHasErrors('password');
-        $this->assertDatabaseHas('users', [
-            'id' => $invitation->user_id,
-            'status' => UserStatus::Invited->value,
-        ]);
+        $response->assertUnprocessable();
+        $response->assertJsonValidationErrors('password');
     }
 
     public function test_store_requires_meeting_url_for_coach_invitation(): void
