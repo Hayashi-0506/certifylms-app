@@ -69,7 +69,8 @@ class ReceiveCertificateActionTest extends TestCase
         MockExamSession::factory()->for($enrollment)->for($exam)->create(['pass' => true]);
 
         // PDF の保存まで終わった後、いちばん外側のコミットだけを失敗させる
-        DB::partialMock()->shouldReceive('transaction')->andReturnUsing(function (\Closure $callback) {
+        DB::partialMock()->shouldReceive('afterCommit'); // コミットに失敗するので、コミット後の処理は実行されない
+        DB::shouldReceive('transaction')->andReturnUsing(function (\Closure $callback) {
             $result = $callback();
 
             if (Storage::disk('private')->allFiles() !== []) {
