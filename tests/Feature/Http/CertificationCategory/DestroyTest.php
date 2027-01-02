@@ -22,8 +22,38 @@ class DestroyTest extends TestCase
         $response = $this->actingAs($admin)->delete(route('admin.certification-categories.destroy', $category));
 
         $response->assertRedirect(route('admin.certification-categories.index'));
-        $response->assertSessionHas('success');
+        $response->assertSessionHas('success', '分類を削除しました。');
         $this->assertDatabaseMissing('certification_categories', ['id' => $category->id]);
+    }
+
+    public function test_success_message_is_displayed_on_index_after_delete(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $category = CertificationCategory::factory()->create();
+
+        $response = $this->actingAs($admin)
+            ->followingRedirects()
+            ->delete(route('admin.certification-categories.destroy', $category));
+
+        $response->assertOk();
+        $response->assertViewIs('certification-category.management.index');
+        $response->assertSee('分類を削除しました。');
+    }
+
+    public function test_success_message_is_not_set_when_category_is_in_use(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $category = CertificationCategory::factory()->create();
+        Certification::factory()->draft()->create(['category_id' => $category->id]);
+
+        $response = $this->actingAs($admin)
+            ->from(route('admin.certification-categories.index'))
+            ->delete(route('admin.certification-categories.destroy', $category));
+
+        $response->assertRedirect(route('admin.certification-categories.index'));
+        $response->assertSessionHas('error', 'このカテゴリは資格に紐付いているため削除できません。');
+        $response->assertSessionMissing('success');
+        $this->assertDatabaseHas('certification_categories', ['id' => $category->id]);
     }
 
     public function test_cannot_delete_category_in_use(): void
