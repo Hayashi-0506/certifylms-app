@@ -17,6 +17,7 @@ use App\UseCases\MeetingQuota\ConsumeQuotaAction;
 use App\UseCases\User\WithdrawAction;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -265,8 +266,8 @@ class MeetingControllerTest extends TestCase
     public function test_store_blocks_double_booking_for_same_coach_and_slot(): void
     {
         // Arrange: 予約可能コンテキスト + 同コーチ・同時刻に canceled 面談を 1 件先在させる。
-        // canceled は候補抽出(予約済コーチ除外)をすり抜けるが、(coach_id, scheduled_at) UNIQUE は
-        // status を問わず効くため、並行を起こさず決定論的に二重予約の衝突を再現できる。
+        // (coach_id, scheduled_at) UNIQUE は status を問わず効くため、canceled の時刻も予約できない。
+        // 空き判定をすり抜けた同時予約の衝突は test_store_rejects_reservation_that_lost_the_race で確認する。
         $student = User::factory()->student()->inProgress()->create(['max_meetings' => 3]);
         $otherStudent = User::factory()->student()->create();
         $admin = User::factory()->admin()->create();
@@ -299,6 +300,86 @@ class MeetingControllerTest extends TestCase
             Meeting::query()->where('status', MeetingStatus::Reserved->value)->count(),
             '同コーチ・同時刻の二重予約は (coach_id, scheduled_at) UNIQUE で阻止されるはず',
         );
+    }
+
+    public function test_store_rejects_reservation_that_lost_the_race(): void
+    {
+        // Arrange: 空き判定の後・INSERT の直前に、別の受講生の予約が先に入った状態を作る
+        $student = User::factory()->student()->inProgress()->create(['max_meetings' => 3]);
+        $rival = User::factory()->student()->inProgress()->create();
+        $admin = User::factory()->admin()->create();
+        $coach = User::factory()->coach()->inProgress()->create();
+        $certification = Certification::factory()->published()->create();
+        $this->attachCoach($certification, $coach, $admin);
+        CoachAvailability::factory()->forCoach($coach)->onDay(1)->timeRange('09:00:00', '18:00:00')->create();
+        $enrollment = Enrollment::factory()->for($student, 'user')->for($certification)->learning()->create();
+        $rivalEnrollment = Enrollment::factory()->for($rival, 'user')->for($certification)->learning()->create();
+        $scheduledAt = now()->startOfDay()->next(Carbon::MONDAY)->setTime(10, 0);
+
+        $raced = false;
+        Meeting::creating(function () use (&$raced, $coach, $rivalEnrollment, $scheduledAt) {
+            if ($raced) {
+                return;
+            }
+            $raced = true;
+            Meeting::factory()->reserved()->forCoach($coach)->forEnrollment($rivalEnrollment)->create([
+                'scheduled_at' => $scheduledAt,
+            ]);
+        });
+
+        // Act
+        $response = $this->actingAs($student)->postJson(route('meetings.store', $enrollment), [
+            'scheduled_at' => $scheduledAt->format('Y-m-d\TH:i:s'),
+            'topic' => '相談したい',
+        ]);
+
+        // Assert: 409(空きコーチなし)で拒否され、予約も面談回数の消費も残らない
+        $this->assertTrue($raced);
+        $response->assertStatus(409);
+        $response->assertJsonPath('message', '指定された時刻には空きコーチがいません。別の時刻をお選びください。');
+        $this->assertDatabaseMissing('meetings', ['student_id' => $student->id]);
+        $this->assertSame(3, app(MeetingQuotaService::class)->remaining($student));
+    }
+
+    public function test_same_coach_and_slot_cannot_be_stored_twice(): void
+    {
+        $coach = User::factory()->coach()->create();
+        $scheduledAt = now()->addDays(3)->startOfHour();
+        Meeting::factory()->reserved()->forCoach($coach)->create(['scheduled_at' => $scheduledAt]);
+
+        $this->expectException(UniqueConstraintViolationException::class);
+
+        Meeting::factory()->reserved()->forCoach($coach)->create(['scheduled_at' => $scheduledAt]);
+    }
+
+    public function test_store_assigns_another_coach_when_slot_has_canceled_meeting(): void
+    {
+        // Arrange: 優先されるコーチ(ULID が先)の同時刻に canceled があり、もう 1 人のコーチは空いている
+        $student = User::factory()->student()->inProgress()->create(['max_meetings' => 3]);
+        $admin = User::factory()->admin()->create();
+        $certification = Certification::factory()->published()->create();
+        [$first, $second] = User::factory()->coach()->inProgress()->count(2)->create()->sortBy('id')->values()->all();
+        foreach ([$first, $second] as $coach) {
+            $this->attachCoach($certification, $coach, $admin);
+            CoachAvailability::factory()->forCoach($coach)->onDay(1)->timeRange('09:00:00', '18:00:00')->create();
+        }
+        $enrollment = Enrollment::factory()->for($student, 'user')->for($certification)->learning()->create();
+        $scheduledAt = now()->startOfDay()->next(Carbon::MONDAY)->setTime(10, 0);
+        Meeting::factory()->canceled()->forCoach($first)->create(['scheduled_at' => $scheduledAt]);
+
+        // Act
+        $response = $this->actingAs($student)->post(route('meetings.store', $enrollment), [
+            'scheduled_at' => $scheduledAt->format('Y-m-d\TH:i:s'),
+            'topic' => '相談したい',
+        ]);
+
+        // Assert
+        $response->assertSessionHas('success');
+        $this->assertDatabaseHas('meetings', [
+            'student_id' => $student->id,
+            'coach_id' => $second->id,
+            'status' => MeetingStatus::Reserved->value,
+        ]);
     }
 
     public function test_cancel_refunds_meeting_quota(): void
