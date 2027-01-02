@@ -511,8 +511,9 @@ Route::middleware(['auth', 'role:student', 'active-learning'])->group(function (
 
 // ============================================================
 // 当事者共通ルート — 面談予約の詳細 / キャンセル
+// 面談はプラン機能のため active-learning を掛ける(卒業した受講生は本人の面談でも不可)。当事者の判定は MeetingPolicy。
 // ============================================================
-Route::middleware('auth')->group(function () {
+Route::middleware(['auth', 'active-learning'])->group(function () {
     Route::get('meetings/{meeting}', [MeetingController::class, 'show'])->name('meetings.show');
     Route::post('meetings/{meeting}/cancel', [MeetingController::class, 'cancel'])->name('meetings.cancel');
 });
