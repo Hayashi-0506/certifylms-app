@@ -175,6 +175,17 @@ class LifecycleTest extends TestCase
         $this->assertTrue($session->pass);
         // 提出により実践ターム継続(submitted/graded は mock_practice 判定対象)
         $this->assertSame(TermType::MockPractice, $enrollment->refresh()->current_term);
+
+        // 採点結果画面・受験履歴にも百分率で表示され、合格可能性は平均 75%(合格点 50% の 90% 以上) で合格圏になる
+        $this->withoutVite();
+        $this->get(route('mock-exam-sessions.show', $session))
+            ->assertOk()
+            ->assertSeeText('75%')
+            ->assertSeeText('合格点 突破')
+            ->assertSeeText('合格圏');
+        $this->get(route('mock-exam-sessions.index'))
+            ->assertOk()
+            ->assertSeeText('75%');
     }
 
     public function test_submit_rejects_when_not_in_progress(): void
