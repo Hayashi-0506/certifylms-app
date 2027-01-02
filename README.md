@@ -61,6 +61,8 @@ alias sail='./vendor/bin/sail'
 sail up -d
 ```
 
+キューの worker（`queue` コンテナ）も一緒に起動します。通知とメールは worker が送ります（[キュー](#キュー通知メールの送信)を参照）。
+
 ### 6. アプリケーションの初期化
 
 ```bash
@@ -139,6 +141,46 @@ http://localhost:8000 にアクセスし、下記の[ログインアカウント
 
 > 本サービスは**招待制**です。公開の会員登録画面はありません。新規ユーザーを作るには、管理者でログイン → ユーザー管理から招待 → Mailpit で招待メールの URL を開く → オンボーディング登録、という流れになります。
 
+## キュー（通知・メールの送信）
+
+通知（アプリ内 / メール）・招待メール・パスワード再設定メールは、リクエストの中では送らず `jobs` テーブルに積みます。送るのは worker です。**worker が動いていないと、通知もメールも届きません。**
+
+### worker の起動
+
+`sail up -d` で `queue` コンテナが起動し、`jobs` テーブルができしだい処理を始めます。
+
+```bash
+sail ps queue                 # 動いているか確認
+sail logs -f queue            # 処理の様子を見る
+sail artisan queue:restart    # コードや .env を変えたら実行（worker は起動時のコードを使い続けるため）
+```
+
+コンテナを使わずに動かす場合は、`sail artisan queue:work --tries=3 --backoff=10` を起動したままにします。
+
+既存の環境に反映するときは、`.env` を `QUEUE_CONNECTION=database` に変え、`sail artisan migrate` と `sail up -d` を実行してください。
+
+### 送信に失敗したとき
+
+30 秒 → 2 分 → 10 分と間隔を空けて再試行します（初回を含めて 4 回）。それでも失敗したものは `failed_jobs` テーブルに残ります。原因を直してから再投入してください。
+
+```bash
+sail artisan queue:failed          # 失敗したジョブの一覧
+sail artisan queue:retry <ID>      # 1 件だけ再投入（ID は一覧に表示される）
+sail artisan queue:retry all       # すべて再投入
+sail artisan queue:forget <ID>     # 再投入せずに削除
+```
+
+再投入しても、次の人・通知には送りません（ジョブは完了扱いになります）。
+
+- 待っている間に退会・卒業した人への通知
+- キャンセルされた面談や、時機を逃した面談のリマインダー
+
+### 本番運用での注意
+
+- worker は Supervisor などで常駐させ、異常終了したら再起動するようにします。デプロイのたびに `php artisan queue:restart` を実行してください
+- メール内のリンクは worker が組み立てるため、`APP_URL` に公開 URL を設定してください
+- 1 回の送信は 60 秒で打ち切ります。`config/queue.php` の `retry_after`（90 秒）は、必ずこれより長くします
+
 ## テスト
 
 ```bash
@@ -180,6 +222,7 @@ sail bin pint --test     # 整形漏れの確認（CI 相当のチェック）
 
 `.env.example` をコピーするだけで、すべての機能がローカルで動作します（メールは Mailpit に配信されます）。
 
+- `QUEUE_CONNECTION` — 既定の `database` では worker が通知・メールを送ります（[キュー](#キュー通知メールの送信)を参照）。`sync` にすると、リクエストの中で同期送信します
 - `PUSHER_*` — チャットのリアルタイム配信に使用します。有効にする場合は Pusher のキーを取得して設定し、`BROADCAST_DRIVER=pusher` に変更してください。未設定（既定の `BROADCAST_DRIVER=log`）でもメッセージの送受信自体は動作し、相手画面へのリアルタイム反映のみ行われません
 - `GOOGLE_CALENDAR_*` / `GOOGLE_CLIENT_*` — コーチの Google カレンダー連携に使用します（下記）
 - `AI_CHAT_*` / `GEMINI_*` — 受講生の AI 相談（Gemini）に使用します（下記）

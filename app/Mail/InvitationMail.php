@@ -6,15 +6,21 @@ namespace App\Mail;
 
 use App\Models\Invitation;
 use App\Services\InvitationTokenService;
+use App\Support\RetriesDelivery;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
 
-class InvitationMail extends Mailable
+/**
+ * 招待メール。キュー経由で送るため、招待の発行画面は送信を待たない。
+ * 招待の作成と同じトランザクションの中で積まれるが、キューに入るのはコミット後(config/queue.php の after_commit)。
+ */
+class InvitationMail extends Mailable implements ShouldQueue
 {
-    use Queueable, SerializesModels;
+    use Queueable, RetriesDelivery, SerializesModels;
 
     public function __construct(public Invitation $invitation) {}
 

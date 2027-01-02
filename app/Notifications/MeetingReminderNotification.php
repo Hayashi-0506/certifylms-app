@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Notifications;
 
 use App\Enums\MeetingReminderWindow;
+use App\Enums\MeetingStatus;
 use App\Enums\NotificationType;
 use App\Models\Meeting;
 use App\Models\User;
@@ -26,14 +27,38 @@ final class MeetingReminderNotification extends AppNotification
     ) {}
 
     /**
-     * メールを先に送り、成功したときだけアプリ内通知(= 配信済みの記録)を残す。
-     * 先にアプリ内通知を残すと、メールの送信に失敗しても配信済みと判定され、次回の起動で再試行されないため。
+     * メールのジョブを先に積み、積めたときだけアプリ内通知(= 配信済みの記録)を残す。
+     * メールの送信失敗はキューのリトライが受け持つため、記録を残したあとに失敗しても取りこぼさない。
      *
      * @return list<string>
      */
     public function via(object $notifiable): array
     {
         return ['mail', 'database'];
+    }
+
+    /**
+     * アプリ内通知は配信済みの記録を兼ねるため、キューに積まず、面談行をロックしている間に書き込む。
+     * worker に任せると、処理が遅れている間に次の起動が「未配信」と判定し、二重に届く。
+     *
+     * @return array<string, string>
+     */
+    public function viaConnections(): array
+    {
+        return ['database' => 'sync'];
+    }
+
+    /**
+     * 送信待ちの間にキャンセルされた面談や、時機を逃したリマインダー(「明日」「まもなく」が事実と合わないもの)は送らない。
+     */
+    public function shouldSend(object $notifiable, string $channel): bool
+    {
+        return parent::shouldSend($notifiable, $channel)
+            && $this->meeting->status === MeetingStatus::Reserved
+            && match ($this->window) {
+                MeetingReminderWindow::Eve => $this->meeting->scheduled_at->isTomorrow(),
+                MeetingReminderWindow::OneHourBefore => $this->meeting->scheduled_at->isFuture(),
+            };
     }
 
     public function type(): NotificationType

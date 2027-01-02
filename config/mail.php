@@ -44,7 +44,8 @@ return [
             'encryption' => env('MAIL_ENCRYPTION', 'tls'),
             'username' => env('MAIL_USERNAME'),
             'password' => env('MAIL_PASSWORD'),
-            'timeout' => null,
+            // 応答しない SMTP サーバーを待ち続けて、キューの worker を止めないための上限(秒)
+            'timeout' => 30,
             'local_domain' => env('MAIL_EHLO_DOMAIN'),
         ],
 

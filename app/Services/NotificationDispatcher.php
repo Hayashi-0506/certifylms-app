@@ -8,7 +8,9 @@ use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\User;
 use App\Notifications\AppNotification;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -22,16 +24,20 @@ use Throwable;
  *
  * 通知 ID(notifications.id)は受信者ごとに ULID で採番する(database / mail の両チャネルで同じ値)。
  *
- * 通知の送信失敗(SMTP 障害など)で業務処理(回答投稿・面談予約など)を失敗させないよう、
- * 受信者ごとに例外を捕捉して report() し、他の受信者への送信は続ける。
- * 呼び出し側はトランザクションのコミット後(DB::afterCommit)に呼ぶこと。
+ * 実際の送信は worker が行い、ここではキューに積むだけ。送信の失敗(SMTP 障害など)は worker が再試行し、
+ * 呼び出し元のリクエストには影響しない。キューに積む処理の失敗でも業務処理(回答投稿・面談予約など)を失敗させないよう、
+ * 受信者ごとに例外を捕捉して report() し、他の受信者の分は続ける。
+ *
+ * 呼び出し側はトランザクションのコミット後(DB::afterCommit)に呼ぶこと。例外は、積んだジョブと業務データを
+ * 同じトランザクションで確定させたい場合(DispatchAnnouncementJob / SendMeetingReminderAction)だけ。
+ * そのときは通知に beforeCommit() を指定して呼ぶ。DB エラーは握りつぶさずに投げ、全体をロールバックさせる。
  */
 final class NotificationDispatcher
 {
     /**
      * @param User|iterable<User|null>|null $recipients
      *
-     * @return int 送信に成功した人数(配信対象外・送信失敗は含まない)
+     * @return int キューに積めた人数(配信対象外・積むのに失敗した人は含まない)
      */
     public function send(User|iterable|null $recipients, AppNotification $notification, ?User $actor = null): int
     {
@@ -46,6 +52,10 @@ final class NotificationDispatcher
 
                     return true;
                 } catch (Throwable $e) {
+                    if ($e instanceof QueryException && DB::transactionLevel() > 0) {
+                        throw $e;
+                    }
+
                     report($e);
 
                     return false;
