@@ -37,11 +37,13 @@ class ChatRoom extends Model
     ];
 
     /**
+     * 対象の受講登録。受講解除(SoftDelete)後もchatの履歴を開けるよう withTrashed で取得する。
+     *
      * @return BelongsTo<Enrollment, $this>
      */
     public function enrollment(): BelongsTo
     {
-        return $this->belongsTo(Enrollment::class);
+        return $this->belongsTo(Enrollment::class)->withTrashed();
     }
 
     /**
@@ -101,10 +103,7 @@ class ChatRoom extends Model
 
         if (! empty($filters['keyword'])) {
             $keyword = $filters['keyword'];
-            $query->whereHas('enrollment.user', function (Builder $q) use ($keyword): void {
-                $q->where('name', 'like', "%{$keyword}%")
-                    ->orWhere('email', 'like', "%{$keyword}%");
-            });
+            $query->whereHas('enrollment.user', fn (Builder $q) => $q->keyword($keyword));
         }
 
         if (($filters['filter'] ?? null) === 'unread') {
@@ -138,10 +137,7 @@ class ChatRoom extends Model
 
         if (! empty($filters['keyword'])) {
             $keyword = $filters['keyword'];
-            $query->whereHas('enrollment.user', function (Builder $q) use ($keyword): void {
-                $q->where('name', 'like', "%{$keyword}%")
-                    ->orWhere('email', 'like', "%{$keyword}%");
-            });
+            $query->whereHas('enrollment.user', fn (Builder $q) => $q->keyword($keyword));
         }
 
         return $query;

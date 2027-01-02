@@ -53,27 +53,33 @@ class Meeting extends Model
     ];
 
     /**
+     * 対象の受講登録。受講解除(SoftDelete)後も面談の履歴を開けるよう withTrashed で取得する。
+     *
      * @return BelongsTo<Enrollment, $this>
      */
     public function enrollment(): BelongsTo
     {
-        return $this->belongsTo(Enrollment::class);
+        return $this->belongsTo(Enrollment::class)->withTrashed();
     }
 
     /**
+     * 担当コーチ。退会(SoftDelete)後も、相手方の画面や定期実行処理から参照できるよう withTrashed で取得する。
+     *
      * @return BelongsTo<User, $this>
      */
     public function coach(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'coach_id');
+        return $this->belongsTo(User::class, 'coach_id')->withTrashed();
     }
 
     /**
+     * 予約した受講生。退会(SoftDelete)後も、相手方の画面や定期実行処理から参照できるよう withTrashed で取得する。
+     *
      * @return BelongsTo<User, $this>
      */
     public function student(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'student_id');
+        return $this->belongsTo(User::class, 'student_id')->withTrashed();
     }
 
     /**

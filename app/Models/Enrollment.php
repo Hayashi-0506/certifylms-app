@@ -58,11 +58,13 @@ class Enrollment extends Model
     }
 
     /**
+     * 受講生。退会(SoftDelete)後も、相手方の画面や定期実行処理から参照できるよう withTrashed で取得する。
+     *
      * @return BelongsTo<User, $this>
      */
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withTrashed();
     }
 
     /**

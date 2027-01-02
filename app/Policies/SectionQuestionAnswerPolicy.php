@@ -36,7 +36,7 @@ class SectionQuestionAnswerPolicy
             return false;
         }
 
-        $question->loadMissing('section.chapter.part');
+        $question->loadMissing('section.chapter.part.certification');
         $section = $question->section;
         $chapter = $section?->chapter;
         $part = $chapter?->part;
@@ -48,7 +48,8 @@ class SectionQuestionAnswerPolicy
         if ($question->status !== ContentStatus::Published
             || $section->status !== ContentStatus::Published
             || $chapter->status !== ContentStatus::Published
-            || $part->status !== ContentStatus::Published) {
+            || $part->status !== ContentStatus::Published
+            || ! $part->certification->isPublished()) {
             return false;
         }
 

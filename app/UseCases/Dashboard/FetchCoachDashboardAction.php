@@ -45,6 +45,8 @@ final class FetchCoachDashboardAction
         $assignedEnrollments = Enrollment::query()
             ->whereIn('certification_id', $coachingCertificationIds)
             ->whereIn('status', [EnrollmentStatus::Learning, EnrollmentStatus::Passed])
+            // 退会した受講生は指導の対象ではないため出さない(Enrollment::user は退会済みも返すので明示的に除く)
+            ->whereHas('user', fn (Builder $q) => $q->withoutTrashed())
             // 一覧の各行が参照する受講生・資格・最終活動日時は、行数によらず一定のクエリ数で取得する(N+1 防止)
             ->with(['user', 'certification'])
             ->withMax('learningSessions as last_activity_at', 'started_at')

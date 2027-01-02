@@ -58,7 +58,8 @@ class QueuedDeliveryTest extends TestCase
 
     private function runWorker(): void
     {
-        Artisan::call('queue:work', ['--stop-when-empty' => true, '--sleep' => 0]);
+        // 全テストを 1 プロセスで流すと既定の上限(128MB)を超え、ワーカーが 1 件で止まってしまうため上限を上げる
+        Artisan::call('queue:work', ['--stop-when-empty' => true, '--sleep' => 0, '--memory' => 1024]);
     }
 
     private function sentMails(): Collection

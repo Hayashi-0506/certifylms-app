@@ -55,8 +55,8 @@ final class CancelAction
                 'canceled_at' => now(),
             ]);
 
-            // 返却先は操作者ではなく予約した受講生。退会済み(SoftDelete)でもキャンセルできるよう withTrashed で取得する
-            ($this->refundAction)($locked->student()->withTrashed()->firstOrFail(), $locked->id);
+            // 返却先は操作者ではなく予約した受講生(退会済みでも Meeting::student で取得できる)
+            ($this->refundAction)($locked->student()->firstOrFail(), $locked->id);
 
             DB::afterCommit(function () use ($meeting, $actor): void {
                 $meeting->refresh()->loadMissing(['student', 'coach']);

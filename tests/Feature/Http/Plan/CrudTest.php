@@ -121,6 +121,7 @@ class CrudTest extends TestCase
             'default_meeting_quota マイナス' => ['default_meeting_quota', -1],
             'default_meeting_quota 1001' => ['default_meeting_quota', 1001],
             'sort_order マイナス' => ['sort_order', -1],
+            'sort_order DB の型の上限超え' => ['sort_order', 4294967296],
         ];
     }
 
@@ -157,7 +158,7 @@ class CrudTest extends TestCase
         $this->assertDatabaseCount('plans', 2);
     }
 
-    public function test_sort_order_has_no_upper_limit_on_store_and_update(): void
+    public function test_sort_order_accepts_up_to_database_limit_on_store_and_update(): void
     {
         $admin = User::factory()->admin()->create();
 
@@ -169,10 +170,10 @@ class CrudTest extends TestCase
         $this->assertSame(10000, $plan->sort_order);
 
         $this->actingAs($admin)
-            ->put(route('admin.plans.update', $plan), $this->validInput(['sort_order' => 1000000]))
+            ->put(route('admin.plans.update', $plan), $this->validInput(['sort_order' => 4294967295]))
             ->assertSessionHasNoErrors();
 
-        $this->assertSame(1000000, $plan->refresh()->sort_order);
+        $this->assertSame(4294967295, $plan->refresh()->sort_order);
     }
 
     public function test_admin_can_update_basic_info_with_put_without_changing_status(): void

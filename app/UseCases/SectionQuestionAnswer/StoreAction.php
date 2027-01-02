@@ -100,7 +100,7 @@ final class StoreAction
      */
     private function assertQuestionAvailable(SectionQuestion $question): void
     {
-        $question->loadMissing('section.chapter.part');
+        $question->loadMissing('section.chapter.part.certification');
         $section = $question->section;
         $chapter = $section?->chapter;
         $part = $chapter?->part;
@@ -112,7 +112,8 @@ final class StoreAction
         if ($question->status !== ContentStatus::Published
             || $section->status !== ContentStatus::Published
             || $chapter->status !== ContentStatus::Published
-            || $part->status !== ContentStatus::Published) {
+            || $part->status !== ContentStatus::Published
+            || ! $part->certification->isPublished()) {
             throw new SectionQuestionUnavailableForAnswerException;
         }
     }

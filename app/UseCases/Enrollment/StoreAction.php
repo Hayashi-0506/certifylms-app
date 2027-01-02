@@ -23,6 +23,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  *
  * - 対象資格が published 以外 / SoftDelete 済の場合は 404
  * - 同一 user × certification の Enrollment が active(非 SoftDelete) で存在する場合は 409
+ * - 受講解除(SoftDelete)済みの Enrollment がある場合は、新しく作らずに元へ戻す(changed_reason='再登録')
  * - 初期値: status=learning / current_term=basic_learning / passed_at=null
  * - 直後に EnrollmentStatusLog(from_status=null / to_status=learning / changed_reason='新規登録') を 1 件記録
  * - 初回登録時(受講生の default_enrollment_id が NULL)は自動的に当該 Enrollment をデフォルトに設定
@@ -56,42 +57,63 @@ final class StoreAction
         }
 
         return DB::transaction(function () use ($student, $certification, $validated) {
-            $duplicated = Enrollment::query()
+            // 受講解除(SoftDelete)した行も残っていて、(user_id, certification_id) の一意制約に当たるため、削除済みも含めて探す
+            $existing = Enrollment::withTrashed()
                 ->where('user_id', $student->id)
                 ->where('certification_id', $certification->id)
-                ->exists();
+                ->lockForUpdate()
+                ->first();
 
-            if ($duplicated) {
+            if ($existing !== null && ! $existing->trashed()) {
                 throw new EnrollmentAlreadyEnrolledException;
             }
 
-            $enrollment = Enrollment::create([
-                'user_id' => $student->id,
-                'certification_id' => $certification->id,
-                'exam_date' => $validated['exam_date'] ?? null,
-                'status' => EnrollmentStatus::Learning->value,
-                'current_term' => TermType::BasicLearning->value,
-                'passed_at' => null,
-            ]);
+            $examDate = $validated['exam_date'] ?? null;
+            $enrollment = $existing !== null
+                ? $this->restoreEnrollment($existing, $examDate)
+                : Enrollment::create([
+                    'user_id' => $student->id,
+                    'certification_id' => $certification->id,
+                    'exam_date' => $examDate,
+                    'status' => EnrollmentStatus::Learning->value,
+                    'current_term' => TermType::BasicLearning->value,
+                    'passed_at' => null,
+                ]);
 
             $this->statusChanger->recordStatusChange(
                 $enrollment,
                 fromStatus: null,
                 toStatus: EnrollmentStatus::Learning,
                 changedBy: $student,
-                reason: '新規登録',
+                reason: $existing !== null ? '再登録' : '新規登録',
             );
 
             $this->defaultEnrollmentService->resolveAfterCreate($student, $enrollment);
 
-            $chatRoom = ChatRoom::create([
-                'enrollment_id' => $enrollment->id,
-                'last_message_at' => null,
-            ]);
+            $chatRoom = ChatRoom::firstOrCreate(
+                ['enrollment_id' => $enrollment->id],
+                ['last_message_at' => null],
+            );
             $chatRoom->setRelation('enrollment', $enrollment->setRelation('certification', $certification));
             $this->chatMemberSync->syncForRoom($chatRoom);
 
             return $enrollment;
         });
+    }
+
+    /**
+     * 受講解除した受講登録を元に戻す。読了・学習時間・模試・chat の記録と現在タームは、解除前のものを引き継ぐ。
+     * 目標受験日は今回の入力で上書きする。個人目標は解除時に物理削除されているため戻らない。
+     */
+    private function restoreEnrollment(Enrollment $enrollment, ?string $examDate): Enrollment
+    {
+        $enrollment->fill([
+            'exam_date' => $examDate,
+            'status' => EnrollmentStatus::Learning->value,
+            'passed_at' => null,
+        ]);
+        $enrollment->restore();
+
+        return $enrollment;
     }
 }

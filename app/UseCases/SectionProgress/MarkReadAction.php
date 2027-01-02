@@ -39,7 +39,8 @@ final class MarkReadAction
 
         if ($section->status !== ContentStatus::Published
             || $chapter->status !== ContentStatus::Published
-            || $part->status !== ContentStatus::Published) {
+            || $part->status !== ContentStatus::Published
+            || ! $certification->isPublished()) {
             throw new SectionUnavailableForProgressException;
         }
 

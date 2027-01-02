@@ -6,6 +6,7 @@ namespace Tests\Feature\Http\Plan;
 
 use App\Models\Plan;
 use App\Models\User;
+use App\Models\UserPlanLog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -75,5 +76,20 @@ class DeleteTest extends TestCase
 
             $this->assertDatabaseHas('plans', ['id' => $plan->id]);
         }
+    }
+
+    public function test_draft_plan_with_only_history_cannot_be_deleted(): void
+    {
+        $plan = Plan::factory()->draft()->create();
+        UserPlanLog::factory()->for($plan)->create();
+
+        $this->assertFalse($plan->hasLinkedUsers());
+        $this->actingAs(User::factory()->admin()->create())
+            ->from(route('admin.plans.show', $plan))
+            ->delete(route('admin.plans.destroy', $plan))
+            ->assertRedirect(route('admin.plans.show', $plan))
+            ->assertSessionHas('error', 'このプランは過去の利用履歴が残っているため削除できません。');
+
+        $this->assertModelExists($plan);
     }
 }

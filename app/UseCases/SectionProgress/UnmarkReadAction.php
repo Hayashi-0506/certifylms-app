@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\UseCases\SectionProgress;
 
+use App\Exceptions\Learning\SectionUnavailableForProgressException;
 use App\Models\Section;
 use App\Models\SectionProgress;
 use App\Models\User;
@@ -18,11 +19,15 @@ final class UnmarkReadAction
 {
     public function __invoke(User $student, Section $section): void
     {
-        $section->loadMissing('chapter.part');
+        $section->loadMissing('chapter.part.certification');
         $part = $section->chapter?->part;
 
         if ($part === null) {
             throw new AccessDeniedHttpException('対象の Section にアクセスできません。');
+        }
+
+        if (! $part->certification->isPublished()) {
+            throw new SectionUnavailableForProgressException;
         }
 
         $enrollment = $student->enrollments()

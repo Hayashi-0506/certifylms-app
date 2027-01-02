@@ -70,7 +70,8 @@ class ChatMemberSyncService
         DB::transaction(function () use ($certification): void {
             ChatRoom::query()
                 ->whereHas('enrollment', function ($q) use ($certification): void {
-                    $q->where('certification_id', $certification->id);
+                    // 受講解除した資格のルームには、後から担当になったコーチを加えない(再登録時に syncForRoom で揃う)
+                    $q->withoutTrashed()->where('certification_id', $certification->id);
                 })
                 ->with('enrollment.certification.coaches')
                 ->chunkById(100, function ($rooms): void {

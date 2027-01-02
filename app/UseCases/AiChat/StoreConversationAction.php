@@ -11,6 +11,7 @@ use App\Models\Enrollment;
 use App\Models\Section;
 use App\Models\User;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * AI 相談の会話を始める Action(S-A-02)。
@@ -35,6 +36,10 @@ final class StoreConversationAction
         $enrollment = $this->contextEnrollment($student, $section);
         if ($section !== null && $enrollment === null) {
             throw new AccessDeniedHttpException('対象の資格に受講登録していません。');
+        }
+
+        if ($section !== null && ! $section->chapter->part->certification->isPublished()) {
+            throw new NotFoundHttpException('対象の教材は公開を停止しています。');
         }
 
         $firstMessage = $firstMessage !== null && trim($firstMessage) !== '' ? trim($firstMessage) : null;
@@ -72,7 +77,7 @@ final class StoreConversationAction
         $active = [EnrollmentStatus::Learning->value, EnrollmentStatus::Passed->value];
 
         if ($section !== null) {
-            $section->loadMissing('chapter.part');
+            $section->loadMissing('chapter.part.certification');
 
             return $student->enrollments()
                 ->where('certification_id', $section->chapter->part->certification_id)

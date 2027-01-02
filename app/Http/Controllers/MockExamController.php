@@ -40,7 +40,7 @@ class MockExamController extends Controller
 
         return view('mock-exam.management.index', [
             'mockExams' => $mockExams,
-            'certifications' => Certification::query()->orderBy('name')->get(),
+            'certifications' => Certification::query()->forUser(auth()->user())->orderBy('name')->get(),
             'keyword' => $validated['keyword'] ?? '',
             'certificationId' => $validated['certification_id'] ?? '',
             'isPublished' => $validated['is_published'] ?? '',
@@ -61,7 +61,7 @@ class MockExamController extends Controller
         $this->authorize('viewAny', MockExam::class);
 
         return view('mock-exam.management.create', [
-            'certifications' => Certification::query()->orderBy('name')->get(),
+            'certifications' => Certification::query()->forUser(auth()->user())->orderBy('name')->get(),
         ]);
     }
 

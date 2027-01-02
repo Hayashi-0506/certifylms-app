@@ -35,8 +35,11 @@ final class ShowEnrollmentAction
     {
         $enrollment->loadMissing(['certification', 'user', 'learningHourTarget']);
 
-        $parts = $enrollment->certification
-            ?->parts()
+        $isCertificationPublished = $enrollment->certification?->isPublished() ?? false;
+
+        // 公開停止中の資格は教材を 1 件も渡さない(画面には公開停止の案内だけを出す)
+        $parts = ! $isCertificationPublished ? collect() : $enrollment->certification
+            ->parts()
             ->where('status', ContentStatus::Published->value)
             ->ordered()
             ->with([
@@ -49,7 +52,7 @@ final class ShowEnrollmentAction
                             ->ordered(),
                     ]),
             ])
-            ->get() ?? collect();
+            ->get();
 
         $sectionProgresses = $enrollment->sectionProgresses()
             ->pluck('section_id')
@@ -61,6 +64,7 @@ final class ShowEnrollmentAction
 
         return [
             'enrollment' => $enrollment,
+            'isCertificationPublished' => $isCertificationPublished,
             'parts' => $parts,
             'tab' => $tab,
             'completedSectionIds' => $sectionProgresses,

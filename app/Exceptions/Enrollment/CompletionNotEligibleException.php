@@ -13,6 +13,6 @@ final class CompletionNotEligibleException extends ConflictHttpException
 {
     public function __construct(?\Throwable $previous = null)
     {
-        parent::__construct('修了条件を満たしていません。公開中の模試すべての合格点を超えてからお試しください。', $previous);
+        parent::__construct('修了条件を満たしていません。公開中の模試すべてで合格点に達してからお試しください。', $previous);
     }
 }

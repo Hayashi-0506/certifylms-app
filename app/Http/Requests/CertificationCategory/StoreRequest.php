@@ -25,7 +25,7 @@ class StoreRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:50'],
             'slug' => ['required', 'string', 'max:60', 'unique:certification_categories,slug'],
-            'sort_order' => ['nullable', 'integer', 'min:0'],
+            'sort_order' => ['nullable', 'integer', 'min:0', 'max:4294967295'],
         ];
     }
 

@@ -24,7 +24,7 @@ class SectionQuizPolicy
             return false;
         }
 
-        $section->loadMissing('chapter.part');
+        $section->loadMissing('chapter.part.certification');
         $chapter = $section->chapter;
         $part = $chapter?->part;
 
@@ -34,7 +34,8 @@ class SectionQuizPolicy
 
         if ($section->status !== ContentStatus::Published
             || $chapter->status !== ContentStatus::Published
-            || $part->status !== ContentStatus::Published) {
+            || $part->status !== ContentStatus::Published
+            || ! $part->certification->isPublished()) {
             return false;
         }
 
