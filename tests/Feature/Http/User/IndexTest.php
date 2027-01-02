@@ -8,6 +8,7 @@ use App\Enums\UserStatus;
 use App\Models\User;
 use App\Services\UserWithdrawalService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class IndexTest extends TestCase
@@ -114,6 +115,42 @@ class IndexTest extends TestCase
         $response->assertOk();
         $response->assertSee($renamedEmail);
         $response->assertDontSee('active@example.test');
+    }
+
+    /**
+     * @param array<string, string> $filters
+     */
+    #[DataProvider('filtersOtherThanWithdrawn')]
+    public function test_withdrawn_user_is_listed_only_with_withdrawn_filter(array $filters): void
+    {
+        $admin = User::factory()->admin()->create();
+        $gone = User::factory()->student()->create(['name' => '退会 太郎']);
+        app(UserWithdrawalService::class)->withdraw($gone);
+
+        $listedIds = fn (array $query) => $this->actingAs($admin)
+            ->get(route('admin.users.index', $query))
+            ->assertOk()
+            ->viewData('users')
+            ->pluck('id');
+
+        $this->assertNotContains($gone->id, $listedIds($filters));
+        $this->assertContains($gone->id, $listedIds([...$filters, 'status' => 'withdrawn']));
+    }
+
+    /**
+     * @return array<string, array{array<string, string>}>
+     */
+    public static function filtersOtherThanWithdrawn(): array
+    {
+        return [
+            'フィルタなし' => [[]],
+            'ステータス未選択で送信' => [['keyword' => '', 'role' => '', 'status' => '']],
+            'キーワードのみ' => [['keyword' => '退会']],
+            'ロールのみ' => [['role' => 'student']],
+            '招待中' => [['status' => 'invited']],
+            '受講中' => [['status' => 'in_progress']],
+            '卒業' => [['status' => 'graduated']],
+        ];
     }
 
     public function test_paginates_20_per_page(): void
