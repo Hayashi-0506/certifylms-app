@@ -57,6 +57,8 @@ class ChapterPolicyTest extends TestCase
         $otherChapter = Chapter::factory()->for($otherPart)->published()->create();
         $policy = new ChapterPolicy;
 
+        $this->assertTrue($policy->viewAny($coach, $assignedPart));
+        $this->assertFalse($policy->viewAny($coach, $otherPart));
         $this->assertTrue($policy->update($coach, $assignedChapter));
         $this->assertFalse($policy->update($coach, $otherChapter));
     }

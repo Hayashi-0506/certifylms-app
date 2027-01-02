@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Policies\SectionPolicy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use Tests\Support\ContentTestHelpers;
 use Tests\TestCase;
 
 /**
@@ -21,7 +22,7 @@ use Tests\TestCase;
  */
 class SectionPolicyTest extends TestCase
 {
-    use RefreshDatabase;
+    use ContentTestHelpers, RefreshDatabase;
 
     public function test_admin_full_access(): void
     {
@@ -68,7 +69,30 @@ class SectionPolicyTest extends TestCase
         $section = Section::factory()->for($chapter)->published()->create();
         $policy = new SectionPolicy;
 
+        $this->assertTrue($policy->viewAny($coach, $chapter));
+        $this->assertTrue($policy->view($coach, $section));
         $this->assertTrue($policy->update($coach, $section));
         $this->assertTrue($policy->preview($coach, $section));
+    }
+
+    public function test_coach_can_view_draft_section_of_assigned_certification(): void
+    {
+        $coach = User::factory()->coach()->create();
+        $section = Section::factory()->draft()->create();
+        $this->assignCoach($coach, $section->chapter->part->certification);
+
+        $this->assertTrue((new SectionPolicy)->view($coach, $section));
+    }
+
+    public function test_coach_cannot_manage_non_assigned_certification(): void
+    {
+        $coach = User::factory()->coach()->create();
+        $section = Section::factory()->published()->create();
+        $policy = new SectionPolicy;
+
+        $this->assertFalse($policy->viewAny($coach, $section->chapter));
+        $this->assertFalse($policy->view($coach, $section), '公開済みでも担当外のコーチは閲覧不可');
+        $this->assertFalse($policy->update($coach, $section));
+        $this->assertFalse($policy->preview($coach, $section));
     }
 }
