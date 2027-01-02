@@ -8,6 +8,7 @@ use App\Enums\EnrollmentStatus;
 use App\Exceptions\Enrollment\EnrollmentInvalidTransitionException;
 use App\Models\Enrollment;
 use App\Services\DefaultEnrollmentService;
+use App\Services\EnrollmentStatsService;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -15,11 +16,15 @@ use Illuminate\Support\Facades\DB;
  * passed / failed は履歴として残すため拒否する。
  *
  * 当該 Enrollment が受講生のデフォルト資格だった場合は、他の learning|passed 残存件数で自動振替 / NULL リセット。
+ *
+ * 受講解除は状態遷移ログを記録しない(EnrollmentStatusChangeService を通らない)が、受講中の件数は減るため、
+ * 管理者ダッシュボードの集計キャッシュを本 Action で無効化する。
  */
 final class DestroyAction
 {
     public function __construct(
         private readonly DefaultEnrollmentService $defaultEnrollmentService,
+        private readonly EnrollmentStatsService $stats,
     ) {}
 
     /**
@@ -37,6 +42,7 @@ final class DestroyAction
             $enrollment->delete();
 
             $this->defaultEnrollmentService->resolveAfterStatusChange($user, $enrollment);
+            $this->stats->forgetAdminDashboardCache();
         });
     }
 }

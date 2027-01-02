@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Enums\EnrollmentStatus;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -25,24 +26,11 @@ class EnrollmentStatsService
      */
     public function adminKpi(): array
     {
-        $counts = DB::table('enrollments')
-            ->whereNull('deleted_at')
-            ->selectRaw('status, COUNT(*) as cnt')
-            ->groupBy('status')
-            ->pluck('cnt', 'status')
-            ->all();
-
-        $learning = (int) ($counts[EnrollmentStatus::Learning->value] ?? 0);
-        $passed = (int) ($counts[EnrollmentStatus::Passed->value] ?? 0);
-        $failed = (int) ($counts[EnrollmentStatus::Failed->value] ?? 0);
-
-        return [
-            'learning_count' => $learning,
-            'passed_count' => $passed,
-            'failed_count' => $failed,
-            'total' => $learning + $passed + $failed,
-            'by_certification' => $this->byCertification(),
-        ];
+        return Cache::remember(
+            config('dashboard.admin_kpi_cache_key'),
+            config('dashboard.admin_cache_ttl'),
+            fn (): array => $this->aggregateAdminKpi(),
+        );
     }
 
     /**
@@ -76,6 +64,57 @@ class EnrollmentStatsService
      * @return Collection<int, array{certification_id: string, certification_name: string, learning: int, passed: int, failed: int, total: int, completion_rate: float}>
      */
     public function completionRateByCertification(): Collection
+    {
+        return Cache::remember(
+            config('dashboard.admin_completion_rate_cache_key'),
+            config('dashboard.admin_cache_ttl'),
+            fn (): Collection => $this->aggregateCompletionRate(),
+        );
+    }
+
+    /**
+     * 管理者ダッシュボードの集計キャッシュ(全体 KPI / 資格別修了率)を無効化する。
+     *
+     * トランザクション中に呼ばれた場合はコミット後に削除する。コミット前に削除すると、その間に開かれた
+     * ダッシュボードが変更前の件数を集計し直して保存し、古い値が残ってしまうため。
+     */
+    public function forgetAdminDashboardCache(): void
+    {
+        DB::afterCommit(function (): void {
+            Cache::forget(config('dashboard.admin_kpi_cache_key'));
+            Cache::forget(config('dashboard.admin_completion_rate_cache_key'));
+        });
+    }
+
+    /**
+     * @return array{learning_count: int, passed_count: int, failed_count: int, total: int, by_certification: array<int, array{certification_id: string, certification_name: string, learning: int, passed: int, failed: int, total: int}>}
+     */
+    private function aggregateAdminKpi(): array
+    {
+        $counts = DB::table('enrollments')
+            ->whereNull('deleted_at')
+            ->selectRaw('status, COUNT(*) as cnt')
+            ->groupBy('status')
+            ->pluck('cnt', 'status')
+            ->all();
+
+        $learning = (int) ($counts[EnrollmentStatus::Learning->value] ?? 0);
+        $passed = (int) ($counts[EnrollmentStatus::Passed->value] ?? 0);
+        $failed = (int) ($counts[EnrollmentStatus::Failed->value] ?? 0);
+
+        return [
+            'learning_count' => $learning,
+            'passed_count' => $passed,
+            'failed_count' => $failed,
+            'total' => $learning + $passed + $failed,
+            'by_certification' => $this->byCertification(),
+        ];
+    }
+
+    /**
+     * @return Collection<int, array{certification_id: string, certification_name: string, learning: int, passed: int, failed: int, total: int, completion_rate: float}>
+     */
+    private function aggregateCompletionRate(): Collection
     {
         return collect($this->byCertification())
             ->filter(fn (array $row): bool => $row['total'] > 0)
