@@ -10,7 +10,7 @@ use App\Models\Part;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Part の SoftDelete ユースケース。Draft 状態のみ削除可、Published 状態は削除拒否(先に下書きへ戻す必要がある)。
+ * Part の削除ユースケース。Draft 状態 かつ Chapter が残っていない場合のみ削除可、Published 状態は削除拒否(先に下書きへ戻す必要がある)。
  */
 final class DestroyAction
 {
@@ -23,6 +23,12 @@ final class DestroyAction
             throw ContentNotDeletableException::forPart();
         }
 
-        DB::transaction(fn () => $part->delete());
+        DB::transaction(function () use ($part): void {
+            if ($part->chapters()->exists()) {
+                throw ContentNotDeletableException::partHasChapters();
+            }
+
+            $part->delete();
+        });
     }
 }

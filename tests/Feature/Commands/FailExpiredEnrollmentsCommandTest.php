@@ -62,4 +62,20 @@ class FailExpiredEnrollmentsCommandTest extends TestCase
             'changed_reason' => '試験日超過による自動失敗',
         ]);
     }
+
+    public function test_withdrawn_students_enrollment_is_failed_and_does_not_stop_the_others(): void
+    {
+        $examDate = ['exam_date' => now()->subDay()->toDateString()];
+        $enrollments = Enrollment::factory()->learning()->count(3)->create($examDate);
+        $withdrawn = $enrollments[1]->user;
+        $withdrawn->update(['default_enrollment_id' => $enrollments[1]->id]);
+        $withdrawn->delete();
+
+        $this->artisan('enrollments:fail-expired')
+            ->assertExitCode(0)
+            ->expectsOutputToContain('Failed 3 expired enrollments.');
+
+        $this->assertSame(3, Enrollment::query()->failed()->count());
+        $this->assertNull($withdrawn->refresh()->default_enrollment_id);
+    }
 }

@@ -32,7 +32,7 @@ class UpdateRequest extends FormRequest
                 'max:60',
                 Rule::unique('certification_categories', 'slug')->ignore($categoryId),
             ],
-            'sort_order' => ['nullable', 'integer', 'min:0'],
+            'sort_order' => ['nullable', 'integer', 'min:0', 'max:4294967295'],
         ];
     }
 

@@ -46,6 +46,11 @@ final class ShowQuestionAction
             'section.chapter.part',
         ]);
 
+        // カテゴリの一覧には公開中の問題しか出ないが、URL を直接開くと下書きの問題文まで見えてしまうため、ここでも確認する
+        if (! $this->isPublished($question)) {
+            throw new SectionQuestionUnavailableForAnswerException;
+        }
+
         $next = SectionQuestion::query()
             ->where('category_id', $category->id)
             ->where('status', ContentStatus::Published->value)
@@ -73,5 +78,15 @@ final class ShowQuestionAction
             'next_id' => $next?->id,
             'attempt' => $attempt,
         ];
+    }
+
+    private function isPublished(SectionQuestion $question): bool
+    {
+        $section = $question->section;
+
+        return $question->status === ContentStatus::Published
+            && $section->status === ContentStatus::Published
+            && $section->chapter->status === ContentStatus::Published
+            && $section->chapter->part->status === ContentStatus::Published;
     }
 }

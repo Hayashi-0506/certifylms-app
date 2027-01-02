@@ -15,13 +15,13 @@ return [
 
     'accepted' => ':attribute を承認してください。',
     'active_url' => ':attribute は有効な URL ではありません。',
-    'after' => ':attribute は :date 以降の日付を指定してください。',
+    'after' => ':attribute は :date より後の日付を指定してください。',
     'after_or_equal' => ':attribute は :date 以降の日付を指定してください。',
     'alpha' => ':attribute は英字のみで入力してください。',
     'alpha_dash' => ':attribute は英数字とハイフン、アンダースコアのみで入力してください。',
     'alpha_num' => ':attribute は英数字のみで入力してください。',
     'array' => ':attribute は配列で指定してください。',
-    'before' => ':attribute は :date 以前の日付を指定してください。',
+    'before' => ':attribute は :date より前の日付を指定してください。',
     'before_or_equal' => ':attribute は :date 以前の日付を指定してください。',
     'between' => [
         'numeric' => ':attribute は :min から :max の間で指定してください。',
@@ -41,6 +41,7 @@ return [
     'digits_between' => ':attribute は :min 桁から :max 桁で指定してください。',
     'email' => ':attribute は有効なメールアドレス形式で入力してください。',
     'ends_with' => ':attribute は次のいずれかで終わる必要があります: :values',
+    'enum' => '選択された :attribute は無効です。',
     'exists' => '選択された :attribute は無効です。',
     'file' => ':attribute はファイルを指定してください。',
     'filled' => ':attribute を入力してください。',
@@ -124,8 +125,10 @@ return [
 
     'attributes' => [],
 
-    // required_if などのメッセージに出す、入力値の表示名
+    // required_if や after などのメッセージに出す、入力値の表示名
     'values' => [
+        'date' => ['today' => '今日'],
+        'exam_date' => ['today' => '今日'],
         'target_type' => [
             'all_students' => '全受講生',
             'certification' => '資格指定',

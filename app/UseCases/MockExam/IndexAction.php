@@ -7,6 +7,7 @@ namespace App\UseCases\MockExam;
 use App\Enums\UserRole;
 use App\Models\MockExam;
 use App\Models\User;
+use App\Support\LikePattern;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
 /**
@@ -39,7 +40,7 @@ final class IndexAction
         }
 
         if ($keyword !== null && $keyword !== '') {
-            $query->where('title', 'LIKE', '%'.$keyword.'%');
+            $query->whereRaw("mock_exams.title LIKE ? ESCAPE '!'", [LikePattern::contains($keyword)]);
         }
 
         if ($certificationId !== null && $certificationId !== '') {

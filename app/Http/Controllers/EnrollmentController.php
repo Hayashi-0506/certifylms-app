@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
-use App\Enums\EnrollmentStatus;
 use App\Enums\UserRole;
+use App\Http\Requests\Enrollment\IndexRequest;
 use App\Http\Requests\Enrollment\StoreRequest;
 use App\Http\Requests\Enrollment\UpdateExamDateRequest;
 use App\Models\Certification;
@@ -18,7 +18,6 @@ use App\UseCases\Enrollment\ShowAction;
 use App\UseCases\Enrollment\StoreAction;
 use App\UseCases\Enrollment\UpdateExamDateAction;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 /**
@@ -33,10 +32,8 @@ use Illuminate\View\View;
  */
 class EnrollmentController extends Controller
 {
-    public function index(Request $request, IndexAction $action): View
+    public function index(IndexRequest $request, IndexAction $action): View
     {
-        $this->authorize('viewAny', Enrollment::class);
-
         $user = auth()->user();
 
         // 受講生本人: 自分の受講登録一覧(進捗カード UI)
@@ -56,7 +53,7 @@ class EnrollmentController extends Controller
         }
 
         if ($status = $request->string('status')->toString()) {
-            $query->where('status', EnrollmentStatus::from($status)->value);
+            $query->where('status', $status);
         }
 
         if ($certificationId = $request->string('certification_id')->toString()) {
@@ -64,12 +61,7 @@ class EnrollmentController extends Controller
         }
 
         if ($keyword = trim($request->string('keyword')->toString())) {
-            $query->whereHas(
-                'user',
-                fn ($q) => $q
-                    ->where('name', 'LIKE', '%'.$keyword.'%')
-                    ->orWhere('email', 'LIKE', '%'.$keyword.'%'),
-            );
+            $query->whereHas('user', fn ($q) => $q->keyword($keyword));
         }
 
         $enrollments = $query

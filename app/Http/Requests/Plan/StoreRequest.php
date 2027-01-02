@@ -15,7 +15,7 @@ use Illuminate\Foundation\Http\FormRequest;
  * - description: 2000 文字(画面の maxlength)
  * - duration_days: 1〜3650 日(画面ヒント。unsignedSmallInteger)
  * - default_meeting_quota: 0〜1000 回(画面ヒント。unsignedSmallInteger)
- * - sort_order: 0 以上(上限は設けない)
+ * - sort_order: 0 以上(業務上の上限は設けない。DB の型 unsignedInteger に入らない値だけを弾く)
  */
 class StoreRequest extends FormRequest
 {
@@ -52,7 +52,7 @@ class StoreRequest extends FormRequest
             'description' => ['nullable', 'string', 'max:2000'],
             'duration_days' => ['required', 'integer', 'min:1', 'max:3650'],
             'default_meeting_quota' => ['required', 'integer', 'min:0', 'max:1000'],
-            'sort_order' => ['nullable', 'integer', 'min:0'],
+            'sort_order' => ['nullable', 'integer', 'min:0', 'max:4294967295'],
         ];
     }
 

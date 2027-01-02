@@ -39,7 +39,7 @@ class MockExamSessionMonitorController extends Controller
 
         return view('mock-exam-session.management.index', [
             'sessions' => $sessions,
-            'certifications' => Certification::query()->orderBy('name')->get(),
+            'certifications' => Certification::query()->forUser($request->user())->orderBy('name')->get(),
             'certificationId' => $validated['certification_id'] ?? '',
             'userId' => $validated['user_id'] ?? '',
             'statusFilter' => $validated['status'] ?? '',

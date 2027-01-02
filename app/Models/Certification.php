@@ -7,6 +7,7 @@ namespace App\Models;
 use App\Enums\CertificationDifficulty;
 use App\Enums\CertificationStatus;
 use App\Enums\UserRole;
+use App\Support\LikePattern;
 use Database\Factories\CertificationFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
@@ -129,6 +130,11 @@ class Certification extends Model
         return $this->hasMany(MockExam::class);
     }
 
+    public function isPublished(): bool
+    {
+        return $this->status === CertificationStatus::Published;
+    }
+
     public function scopePublished(Builder $query): Builder
     {
         return $query->where('status', CertificationStatus::Published->value);
@@ -161,6 +167,6 @@ class Certification extends Model
             return $query;
         }
 
-        return $query->where('name', 'LIKE', '%'.$keyword.'%');
+        return $query->whereRaw("certifications.name LIKE ? ESCAPE '!'", [LikePattern::contains($keyword)]);
     }
 }

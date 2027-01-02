@@ -88,7 +88,12 @@
         <x-tabs :tabs="['contents' => '教材', 'quizzes' => '演習問題']" :active="$tab" param="tab" />
 
         <div class="mt-6">
-            @if ($tab === 'quizzes')
+            @if (! $isCertificationPublished)
+                <x-empty-state
+                    icon="book-open"
+                    title="この資格は公開を停止しています"
+                    description="公開が再開されるまで、教材と演習問題は利用できません。これまでの学習記録は残っています。" />
+            @elseif ($tab === 'quizzes')
                 @include('learning.enrollments._partials.quizzes-tab')
             @else
                 @include('learning.enrollments._partials.contents-tab')

@@ -276,7 +276,7 @@ class SendMeetingRemindersCommandTest extends TestCase
             fn (Event $event) => str_ends_with((string) $event->command, "notifications:send-meeting-reminders --window={$window}"),
         );
 
-        foreach (['eve' => '0 18 * * *', 'one_hour_before' => '*/5 * * * *'] as $window => $expression) {
+        foreach (['eve' => '0,30 18-19 * * *', 'one_hour_before' => '*/5 * * * *'] as $window => $expression) {
             $event = $find($window);
             $this->assertNotNull($event, "{$window} のスケジュールが登録されていません");
             $this->assertSame($expression, $event->expression);

@@ -8,6 +8,7 @@ use App\Enums\EnrollmentStatus;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Notifications\Auth\ResetPasswordNotification;
+use App\Support\LikePattern;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
@@ -370,6 +371,20 @@ class User extends Authenticatable
     public function receivesBroadcastNotificationsOn(): string
     {
         return 'notifications.'.$this->id;
+    }
+
+    /**
+     * 氏名またはメールアドレスの部分一致で絞り込む。LIKE のワイルドカード(% _)は利用者入力として文字どおりに扱う。
+     */
+    public function scopeKeyword(Builder $query, string $keyword): Builder
+    {
+        $pattern = LikePattern::contains($keyword);
+
+        return $query->where(
+            fn (Builder $q) => $q
+                ->whereRaw("users.name LIKE ? ESCAPE '!'", [$pattern])
+                ->orWhereRaw("users.email LIKE ? ESCAPE '!'", [$pattern]),
+        );
     }
 
     /**

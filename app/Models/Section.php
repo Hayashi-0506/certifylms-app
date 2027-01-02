@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Enums\ContentStatus;
+use App\Support\LikePattern;
 use Database\Factories\SectionFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
@@ -101,11 +102,11 @@ class Section extends Model
             return $query;
         }
 
-        $like = '%'.$keyword.'%';
+        $pattern = LikePattern::contains($keyword);
 
-        return $query->where(function (Builder $q) use ($like) {
-            $q->where('title', 'LIKE', $like)
-                ->orWhere('body', 'LIKE', $like);
+        return $query->where(function (Builder $q) use ($pattern) {
+            $q->whereRaw("sections.title LIKE ? ESCAPE '!'", [$pattern])
+                ->orWhereRaw("sections.body LIKE ? ESCAPE '!'", [$pattern]);
         });
     }
 }

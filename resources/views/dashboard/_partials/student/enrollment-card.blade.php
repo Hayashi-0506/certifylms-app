@@ -124,7 +124,7 @@
     <div class="flex items-center justify-between gap-2">
         <p class="text-[11px] text-ink-500 flex items-center gap-1.5">
             <x-icon name="information-circle" class="w-3 h-3 flex-shrink-0" />
-            修了条件: 公開模試すべての合格点超え
+            修了条件: 公開模試すべてで合格点以上
         </p>
         <x-link-button :href="route('learning.enrollments.show', $card->enrollmentId)" variant="primary" size="sm">
             <x-icon name="book-open" class="w-4 h-4" />

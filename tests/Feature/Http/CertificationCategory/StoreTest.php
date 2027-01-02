@@ -51,4 +51,16 @@ class StoreTest extends TestCase
 
         $response->assertForbidden();
     }
+
+    public function test_sort_order_over_database_limit_is_rejected_on_store_and_update(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $category = CertificationCategory::factory()->create();
+        $input = ['name' => '新しい分類', 'slug' => 'new-category', 'sort_order' => 4294967296];
+
+        $this->actingAs($admin)->post(route('admin.certification-categories.store'), $input)
+            ->assertSessionHasErrors('sort_order');
+        $this->actingAs($admin)->patch(route('admin.certification-categories.update', $category), $input)
+            ->assertSessionHasErrors('sort_order');
+    }
 }

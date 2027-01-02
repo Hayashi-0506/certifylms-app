@@ -24,7 +24,7 @@
                     <h2 class="text-base font-semibold text-ink-900">修了証を受け取る</h2>
                     @if ($isEligible)
                         <p class="text-sm text-ink-500 mt-1">
-                            公開中の模試すべてで合格点を超えています。下記ボタンから修了証を受領できます。
+                            公開中の模試すべてで合格点に達しています。下記ボタンから修了証を受領できます。
                         </p>
                         <form novalidate
                             method="POST"
@@ -40,7 +40,7 @@
                         </form>
                     @else
                         <p class="text-sm text-ink-500 mt-1">
-                            公開中の模試すべてで合格点を超えると、ここから修了証を受け取れるようになります。
+                            公開中の模試すべてで合格点に達すると、ここから修了証を受け取れるようになります。
                         </p>
                         <div class="mt-3">
                             <x-button type="button" variant="primary" disabled>

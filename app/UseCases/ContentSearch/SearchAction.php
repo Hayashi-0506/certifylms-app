@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\UseCases\ContentSearch;
 
 use App\Enums\ContentStatus;
+use App\Enums\EnrollmentStatus;
 use App\Models\Section;
 use App\Models\User;
 use App\Services\MarkdownRenderingService;
@@ -15,7 +16,8 @@ use Illuminate\Pagination\LengthAwarePaginator as PaginatorImpl;
  * 受講生向け教材内 Section 全文検索ユースケース。
  *
  * 検索結果は以下の条件で絞り込む(cascade visibility):
- * - 受講生が `enrollments` で登録済の資格内
+ * - 受講生が `enrollments` で登録済(受講中 / 合格)の資格内。学習中止・受講解除の資格は対象外
+ * - 資格が公開中
  * - Section / 親 Chapter / 親 Part がすべて Published 状態
  * - 親 Certification が SoftDelete されていない
  * 空キーワード / 未登録資格指定時は結果ゼロ件のレスポンスを返し、不要な検索クエリを発行しない。
@@ -42,6 +44,8 @@ final class SearchAction
 
         $enrolled = $student->enrollments()
             ->where('certification_id', $certificationId)
+            ->whereIn('status', [EnrollmentStatus::Learning->value, EnrollmentStatus::Passed->value])
+            ->whereHas('certification', fn ($q) => $q->published())
             ->exists();
         if (! $enrolled) {
             return [
@@ -49,8 +53,6 @@ final class SearchAction
                 'snippets' => [],
             ];
         }
-
-        $like = '%'.$keyword.'%';
 
         $paginator = Section::query()
             ->with(['chapter.part.certification'])
@@ -61,9 +63,7 @@ final class SearchAction
             )
             ->whereHas('chapter', fn ($q) => $q->where('status', ContentStatus::Published->value))
             ->where('status', ContentStatus::Published->value)
-            ->where(function ($q) use ($like) {
-                $q->where('title', 'LIKE', $like)->orWhere('body', 'LIKE', $like);
-            })
+            ->keyword($keyword)
             ->orderBy('updated_at', 'desc')
             ->paginate($perPage)
             ->withQueryString();

@@ -103,7 +103,7 @@ final class AiChatPromptBuilder
     }
 
     /**
-     * 文脈に添える Section。その教材の資格が学習中 / 修了でなくなっていたら(受講登録の取消・学習中止)添えない。
+     * 文脈に添える Section。その教材の資格が学習中 / 修了でなくなっていたら(受講登録の取消・学習中止)、または公開停止中なら添えない。
      */
     private function sectionFor(AiChatConversation $conversation, ?Enrollment $enrollment): ?Section
     {
@@ -112,8 +112,9 @@ final class AiChatPromptBuilder
             return null;
         }
 
-        $section->loadMissing('chapter.part');
+        $section->loadMissing('chapter.part.certification');
+        $part = $section->chapter->part;
 
-        return $section->chapter->part->certification_id === $enrollment->certification_id ? $section : null;
+        return $part->certification_id === $enrollment->certification_id && $part->certification->isPublished() ? $section : null;
     }
 }

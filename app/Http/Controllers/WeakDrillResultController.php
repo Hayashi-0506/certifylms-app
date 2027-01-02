@@ -32,6 +32,9 @@ class WeakDrillResultController extends Controller
             abort(403);
         }
 
+        // 公開停止中の資格は、教材の詳細画面と同じく存在しない扱いにする
+        abort_unless($enrollment->certification->isPublished(), 404);
+
         $student = auth()->user();
         $data = $action($enrollment, $questionCategory, $question, $answer, $student);
 
